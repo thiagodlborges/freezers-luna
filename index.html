@@ -1676,6 +1676,7 @@ async function carregarRentabilidade(){
 let chartVisitasRef = null, chartVendasRef = null, chartRankingRef = null, chartMetaRef = null;
 let painelRepositorMeta = null;
 let painelMesAtual = null, painelFimAtual = null;
+let painelSubTab = 'geral', painelEstoqueDados = [];
 
 const MES_NOMES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 function mesLabelPtBr(dataYYYYMM01){
@@ -1725,7 +1726,13 @@ async function renderPainel(){
     '</select>';
   }
 
+  painelSubTab = 'geral';
   $('mainContent').innerHTML =
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
+      '<button class="btn btn-sm" id="painelBtnGeral" onclick="painelMudarSubTab(\'geral\')">📈 Visão geral</button>'+
+      '<button class="btn btn-outline btn-sm" id="painelBtnEstoque" onclick="painelMudarSubTab(\'estoque\')">📦 Estoque disponível</button>'+
+    '</div>'+
+    '<div id="painelGeral">'+
     '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">'+
       '<label style="font-weight:600;font-size:.85rem">Mês</label>'+
       '<input class="inp" type="month" id="painelMesInput" value="'+primeiroDiaMes.slice(0,7)+'" style="max-width:150px" onchange="painelMudarMes()">'+
@@ -1760,10 +1767,85 @@ async function renderPainel(){
     '</tbody></table></div></div>'+
     '<div class="card"><h2>Freezers com risco de falha</h2><div class="table-wrap"><table><thead><tr><th>Freezer</th><th>Rede</th><th>Última visita</th><th>Sinalização</th></tr></thead><tbody>'+
       (risco.length ? risco.map(f => '<tr><td>'+esc(f.ponto_venda)+'</td><td>'+esc(f.rede||'—')+'</td><td>'+fmtData(f.data_visita)+'</td><td>'+(f.risco_falha_geral?'<span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🚨 Risco geral</span> ':'')+(f.falha_led?'<span class="flag-pill" style="background:#FDF3E3;color:#B8860B">⚠️ LED</span>':'')+'</td></tr>').join('') : '<tr><td colspan="4">Nenhum freezer com risco sinalizado. 🎉</td></tr>')+
-    '</tbody></table></div></div>';
+    '</tbody></table></div></div>'+
+    '</div>'+
+    '<div id="painelEstoque" style="display:none"></div>';
 
   desenharGraficosPainel(serie, ranking);
   await carregarMetaPainel();
+}
+
+async function painelMudarSubTab(tab){
+  painelSubTab = tab;
+  $('painelGeral').style.display = tab === 'geral' ? '' : 'none';
+  $('painelEstoque').style.display = tab === 'estoque' ? '' : 'none';
+  $('painelBtnGeral').classList.toggle('btn-outline', tab !== 'geral');
+  $('painelBtnEstoque').classList.toggle('btn-outline', tab !== 'estoque');
+  if (tab === 'estoque') await painelCarregarEstoque();
+}
+
+// Disponível = estoque atual menos tudo o que já está reservado em propostas (efetivadas ou não). Vem pronto do banco.
+async function painelCarregarEstoque(){
+  const el = $('painelEstoque');
+  el.innerHTML = '<div class="loading">Carregando…</div>';
+  const { data, error } = await sb.rpc('freezer_estoque_disponivel_painel');
+  if (error){ el.innerHTML = '<div class="card"><div class="empty">Erro ao carregar o estoque: '+esc(error.message)+'</div></div>'; return; }
+  painelEstoqueDados = data || [];
+  const grupos = Array.from(new Set(painelEstoqueDados.map(r => r.grupo))).sort((a,b) => a.localeCompare(b,'pt-BR'));
+  el.innerHTML =
+    '<div id="painelEstoqueStats" class="stat-box"></div>'+
+    '<div class="card">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
+        '<h2 style="margin:0">📦 Estoque disponível dos produtos ativos</h2>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
+          '<input class="inp" id="peBusca" placeholder="Buscar produto ou código…" style="min-width:210px" oninput="painelRenderEstoque()">'+
+          '<select class="inp" id="peGrupo" onchange="painelRenderEstoque()"><option value="">Todos os grupos</option>'+grupos.map(g => '<option value="'+esc(g)+'">'+esc(g)+'</option>').join('')+'</select>'+
+          '<label style="font-size:.82rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="peSoDisp" onchange="painelRenderEstoque()"> Só com disponibilidade</label>'+
+          '<button class="btn-outline btn btn-sm" onclick="painelCarregarEstoque()">🔄 Atualizar</button>'+
+        '</div>'+
+      '</div>'+
+      '<p class="hint" style="margin-top:6px"><strong>Disponível</strong> = estoque atual menos o que já está reservado em propostas, mesmo as ainda não efetivadas. É o que realmente pode ser vendido agora.</p>'+
+      '<div id="painelEstoqueTabela" style="margin-top:10px"></div>'+
+    '</div>';
+  painelRenderEstoque();
+}
+
+function painelRenderEstoque(){
+  const fmt = n => Number(n||0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const busca = (($('peBusca')||{}).value || '').trim().toLowerCase();
+  const grupo = ($('peGrupo')||{}).value || '';
+  const soDisp = !!($('peSoDisp')||{}).checked;
+  const todos = painelEstoqueDados;
+  const comDisp = todos.filter(r => Number(r.disponivel) > 0).length;
+  $('painelEstoqueStats').innerHTML =
+    '<div class="stat"><div class="num">'+todos.length+'</div><div class="lbl">Produtos ativos</div></div>'+
+    '<div class="stat"><div class="num" style="color:#2E7D32">'+comDisp+'</div><div class="lbl">Com disponibilidade</div></div>'+
+    '<div class="stat"><div class="num" style="color:'+(todos.length-comDisp?'#B43C3C':'#2E7D32')+'">'+(todos.length-comDisp)+'</div><div class="lbl">Sem disponibilidade</div></div>';
+
+  const lista = todos.filter(r =>
+    (!grupo || r.grupo === grupo) &&
+    (!soDisp || Number(r.disponivel) > 0) &&
+    (!busca || (r.produto||'').toLowerCase().includes(busca) || (r.codigo||'').toLowerCase().includes(busca)));
+  if (!lista.length){ $('painelEstoqueTabela').innerHTML = '<div class="empty">Nenhum produto encontrado.</div>'; return; }
+
+  const porGrupo = {};
+  lista.forEach(r => { (porGrupo[r.grupo] = porGrupo[r.grupo] || []).push(r); });
+  $('painelEstoqueTabela').innerHTML = '<div class="table-wrap"><table><thead><tr><th>Produto</th><th>Unidade</th><th style="text-align:right">Em estoque</th><th style="text-align:right">Reservado em propostas</th><th style="text-align:right">Disponível</th></tr></thead><tbody>'+
+    Object.keys(porGrupo).sort((a,b) => a.localeCompare(b,'pt-BR')).map(g =>
+      '<tr><td colspan="5" style="background:#F4ECE4;font-weight:700;font-size:.78rem;letter-spacing:.04em;color:var(--bordo-dark)">'+esc(g.toUpperCase())+'</td></tr>'+
+      porGrupo[g].map(r => {
+        const disp = Number(r.disponivel), upc = Number(r.unidades_por_caixa) > 1 ? Number(r.unidades_por_caixa) : 0;
+        const caixas = upc && disp > 0 ? '<div style="font-size:.74rem;color:var(--text-light);font-weight:400">'+Math.floor(disp/upc).toLocaleString('pt-BR')+' cx de '+upc+' un</div>' : '';
+        return '<tr>'+
+          '<td>'+esc(r.produto)+'<div style="font-size:.74rem;color:var(--text-light)">'+esc(r.codigo||'')+'</div></td>'+
+          '<td>'+esc(r.unidade||'—')+'</td>'+
+          '<td style="text-align:right;color:'+(Number(r.estoque)<0?'#B43C3C':'inherit')+'">'+fmt(r.estoque)+'</td>'+
+          '<td style="text-align:right">'+fmt(r.reservado)+'</td>'+
+          '<td style="text-align:right;font-weight:700;color:'+(disp>0?'var(--bordo-dark)':'#B43C3C')+'">'+(disp>0 ? fmt(disp) : 'Sem estoque')+caixas+'</td>'+
+        '</tr>';
+      }).join('')
+    ).join('')+
+  '</tbody></table></div>';
 }
 
 async function carregarMetaPainel(){
