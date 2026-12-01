@@ -159,6 +159,7 @@
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
   <div class="tab" id="tabAging" data-tab="aging" onclick="mudarTab('aging')">⏳ Aging de Clientes</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
+  <div class="tab" id="tabAmostras" data-tab="amostras" onclick="mudarTab('amostras')">🎁 Amostras</div>
 </nav>
 
 <main id="mainContent"><div class="loading">Carregando…</div></main>
@@ -467,6 +468,7 @@ async function mudarTab(tab){
   else if (tab === 'frequencia') await renderFrequencia();
   else if (tab === 'aging') await renderAging();
   else if (tab === 'lojafab') await renderLojaFab();
+  else if (tab === 'amostras') await renderAmostras();
 }
 
 // ===================== FREEZERS =====================
@@ -889,6 +891,165 @@ async function salvarFreezer(){
 
 function irParaVisita(freezerId){
   mudarTab('visita').then(() => { $('nvFreezer').value = freezerId; });
+}
+
+// ===================== AMOSTRAS =====================
+// Solicitação -> aprovação (só aprovadores; aprovar reserva o estoque) -> retirada (baixa o estoque).
+let amostrasLista = [], amostraProdutos = [], amostraItensForm = [{ codigo_pa:'', quantidade:1 }], amostraFiltroStatus = 'abertas';
+const AMOSTRA_STATUS = {
+  solicitada: { label:'Aguardando aprovação', bg:'#FDF3E3', cor:'#B8860B' },
+  aprovada:   { label:'Aprovada — aguardando retirada', bg:'#E8F3EA', cor:'#2E7D32' },
+  retirada:   { label:'Retirada (estoque baixado)', bg:'#EEE9F4', cor:'#5B3F86' },
+  reprovada:  { label:'Reprovada', bg:'#FDEDEC', cor:'#B43C3C' },
+  cancelada:  { label:'Cancelada', bg:'#EEE', cor:'#777' },
+};
+function souAprovadorAmostra(){ return !!(meuPerfil && meuPerfil.freezers_aprova_amostra === true); }
+const fmtQtdAmostra = n => Number(n||0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+async function renderAmostras(){
+  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
+  amostraItensForm = [{ codigo_pa:'', quantidade:1 }];
+  const [prodR, listR] = await Promise.all([
+    sb.rpc('freezer_estoque_disponivel_painel'),
+    sb.from('freezer_amostras').select('*, freezer_amostra_itens(*)').order('criado_em', { ascending:false }).limit(200),
+  ]);
+  if (listR.error){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro ao carregar amostras: '+esc(listR.error.message)+'</div></div>'; return; }
+  amostraProdutos = (prodR.data || []).slice().sort((a,b) => (a.produto||'').localeCompare(b.produto||'','pt-BR'));
+  amostrasLista = listR.data || [];
+
+  $('mainContent').innerHTML =
+    '<div class="card">'+
+      '<h2 style="margin:0 0 4px">🎁 Solicitar amostra</h2>'+
+      '<p class="hint" style="margin-top:0">A solicitação precisa ser aprovada por '+(souAprovadorAmostra() ? '<strong>você</strong> ou outro aprovador' : 'um aprovador')+'. Ao aprovar, o estoque fica reservado; quando a amostra for retirada, ele é baixado.</p>'+
+      '<div class="row" style="gap:12px">'+
+        '<div class="field" style="flex:1;min-width:240px"><label>Rede ou cliente que será atendido</label><input class="inp" id="amRede" placeholder="Ex: Rede Hirota, Supermercado X…"></div>'+
+      '</div>'+
+      '<div class="field"><label>Finalidade</label><textarea class="inp" id="amFinalidade" rows="2" placeholder="Para que serve a amostra? Ex: apresentação ao comprador, degustação para entrada na rede…"></textarea></div>'+
+      '<div id="amItensForm"></div>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
+        '<button class="btn-outline btn btn-sm" onclick="amostraAddItem()">+ Adicionar produto</button>'+
+        '<button class="btn btn-sm" id="amBtnEnviar" onclick="amostraEnviar()">Enviar solicitação</button>'+
+      '</div>'+
+      '<div id="amMsg" class="msg"></div>'+
+    '</div>'+
+    '<div class="card">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
+        '<h2 style="margin:0">Solicitações</h2>'+
+        '<select class="inp" id="amFiltro" style="max-width:240px" onchange="amostraFiltroStatus=this.value;amostraRenderLista()">'+
+          '<option value="abertas">Em aberto (aguardando / aprovadas)</option>'+
+          '<option value="solicitada">Aguardando aprovação</option>'+
+          '<option value="aprovada">Aprovadas — aguardando retirada</option>'+
+          '<option value="retirada">Retiradas</option>'+
+          '<option value="reprovada">Reprovadas</option>'+
+          '<option value="cancelada">Canceladas</option>'+
+          '<option value="todas">Todas</option>'+
+        '</select>'+
+      '</div>'+
+      (souBackoffice ? '' : '<p class="hint">Mostrando só as suas solicitações.</p>')+
+      '<div id="amLista" style="margin-top:10px"></div>'+
+    '</div>';
+  $('amFiltro').value = amostraFiltroStatus;
+  amostraRenderItensForm();
+  amostraRenderLista();
+}
+
+function amostraRenderItensForm(){
+  $('amItensForm').innerHTML = amostraItensForm.map((it, i) => {
+    const sel = amostraProdutos.find(p => p.codigo === it.codigo_pa);
+    return '<div class="row" style="gap:8px;align-items:flex-end;margin-bottom:6px">'+
+      '<div class="field" style="flex:3;min-width:220px;margin-bottom:0"><label>'+(i===0?'Produto':'&nbsp;')+'</label>'+
+        '<select class="inp" onchange="amostraItensForm['+i+'].codigo_pa=this.value;amostraRenderItensForm()">'+
+          '<option value="">— escolha o produto —</option>'+
+          amostraProdutos.map(p => '<option value="'+esc(p.codigo)+'"'+(Number(p.disponivel)>0?'':' disabled')+(p.codigo===it.codigo_pa?' selected':'')+'>'+esc(p.produto)+' — '+(Number(p.disponivel)>0 ? 'disp.: '+fmtQtdAmostra(p.disponivel)+' '+esc(p.unidade||'') : 'sem estoque')+'</option>').join('')+
+        '</select></div>'+
+      '<div class="field" style="flex:1;min-width:110px;max-width:150px;margin-bottom:0"><label>'+(i===0?'Quantidade'+(sel?' ('+esc(sel.unidade||'un')+')':''):'&nbsp;')+'</label>'+
+        '<input class="inp" type="number" min="0.01" step="any" value="'+esc(it.quantidade)+'" onchange="amostraItensForm['+i+'].quantidade=this.value"></div>'+
+      (amostraItensForm.length>1 ? '<button class="btn-danger" onclick="amostraRemoverItem('+i+')">🗑️</button>' : '')+
+    '</div>';
+  }).join('');
+}
+function amostraAddItem(){ amostraItensForm.push({ codigo_pa:'', quantidade:1 }); amostraRenderItensForm(); }
+function amostraRemoverItem(i){ amostraItensForm.splice(i,1); amostraRenderItensForm(); }
+
+async function amostraEnviar(){
+  const rede = $('amRede').value.trim(), fin = $('amFinalidade').value.trim();
+  if (!rede){ showMsg('amMsg','Informe a rede ou o cliente que será atendido.','err'); return; }
+  if (!fin){ showMsg('amMsg','Informe a finalidade da amostra.','err'); return; }
+  const itens = amostraItensForm.filter(it => it.codigo_pa).map(it => ({ codigo_pa: it.codigo_pa, quantidade: Number(it.quantidade) }));
+  if (!itens.length){ showMsg('amMsg','Escolha pelo menos um produto.','err'); return; }
+  if (itens.some(it => !(it.quantidade > 0))){ showMsg('amMsg','A quantidade de cada produto precisa ser maior que zero.','err'); return; }
+  const btn = $('amBtnEnviar'); btn.disabled = true; btn.textContent = 'Enviando…';
+  const { error } = await sb.rpc('solicitar_amostra', { p_rede_cliente: rede, p_finalidade: fin, p_itens: itens });
+  btn.disabled = false; btn.textContent = 'Enviar solicitação';
+  if (error){ showMsg('amMsg','Erro: '+error.message,'err'); return; }
+  await renderAmostras();
+  showMsg('amMsg','Solicitação enviada! Ela aparece abaixo, aguardando aprovação.','ok');
+}
+
+function amostraRenderLista(){
+  const f = amostraFiltroStatus;
+  const ordem = { solicitada:0, aprovada:1, retirada:2, reprovada:3, cancelada:4 };
+  const lista = amostrasLista
+    .filter(a => f === 'todas' ? true : f === 'abertas' ? (a.status === 'solicitada' || a.status === 'aprovada') : a.status === f)
+    .sort((a,b) => (f === 'abertas' || f === 'todas') ? (ordem[a.status]-ordem[b.status]) || (b.criado_em||'').localeCompare(a.criado_em||'') : (b.criado_em||'').localeCompare(a.criado_em||''));
+  const el = $('amLista');
+  if (!lista.length){ el.innerHTML = '<div class="empty">Nenhuma solicitação neste filtro.</div>'; return; }
+  const apr = souAprovadorAmostra();
+  el.innerHTML = lista.map(a => {
+    const st = AMOSTRA_STATUS[a.status] || { label:a.status, bg:'#EEE', cor:'#555' };
+    const souDono = meuPerfil && a.solicitante_id === meuPerfil.id;
+    const itens = (a.freezer_amostra_itens || []).slice().sort((x,y) => (x.produto_nome||'').localeCompare(y.produto_nome||'','pt-BR'));
+    const btns = [];
+    if (a.status === 'solicitada' && apr){
+      btns.push('<button class="btn btn-sm" onclick="amostraDecidir(\''+a.id+'\',true)">✅ Aprovar</button>');
+      btns.push('<button class="btn-outline btn btn-sm" onclick="amostraDecidir(\''+a.id+'\',false)">❌ Reprovar</button>');
+    }
+    if (a.status === 'aprovada' && (apr || souBackoffice)){
+      btns.push('<button class="btn btn-sm" onclick="amostraRetirar(\''+a.id+'\')">📦 Registrar retirada (baixa o estoque)</button>');
+    }
+    if ((a.status === 'solicitada' && (apr || souDono)) || (a.status === 'aprovada' && apr)){
+      btns.push('<button class="btn-danger" onclick="amostraCancelar(\''+a.id+'\')">Cancelar</button>');
+    }
+    return '<div class="card" style="margin:0 0 10px;border-left:4px solid '+st.cor+'">'+
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">'+
+        '<div><strong>'+esc(a.rede_cliente)+'</strong><div class="hint" style="margin:2px 0 0">Solicitada por '+esc(a.solicitante_nome)+' em '+fmtData((a.criado_em||'').slice(0,10))+'</div></div>'+
+        '<span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+esc(st.label)+'</span>'+
+      '</div>'+
+      '<p style="margin:8px 0 6px;font-size:.85rem"><strong>Finalidade:</strong> '+esc(a.finalidade)+'</p>'+
+      '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Quantidade</th></tr></thead><tbody>'+
+        itens.map(i => '<tr><td>'+esc(i.produto_nome)+'</td><td style="text-align:right">'+fmtQtdAmostra(i.quantidade)+' '+esc(i.unidade||'')+'</td></tr>').join('')+
+      '</tbody></table></div>'+
+      (a.decidido_por_nome ? '<p class="hint" style="margin:6px 0 0">'+(a.status==='reprovada'?'Reprovada':'Aprovada')+' por '+esc(a.decidido_por_nome)+(a.decidido_em?' em '+fmtData(a.decidido_em.slice(0,10)):'')+(a.motivo_decisao?' — '+esc(a.motivo_decisao):'')+'</p>' : '')+
+      (a.retirado_por_nome ? '<p class="hint" style="margin:2px 0 0">Retirada registrada por '+esc(a.retirado_por_nome)+(a.retirado_em?' em '+fmtData(a.retirado_em.slice(0,10)):'')+'</p>' : '')+
+      (btns.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+btns.join('')+'</div>' : '')+
+    '</div>';
+  }).join('');
+}
+
+async function amostraAcao(rpc, args, msgOk){
+  const { error } = await sb.rpc(rpc, args);
+  if (error){ alert('Erro: '+error.message); return false; }
+  await renderAmostras();
+  if (msgOk) showMsg('amMsg', msgOk, 'ok');
+  return true;
+}
+async function amostraDecidir(id, aprovar){
+  if (aprovar){
+    if (!confirm('Aprovar esta amostra? O estoque dos produtos ficará reservado até a retirada.')) return;
+    await amostraAcao('decidir_amostra', { p_id: id, p_aprovar: true, p_motivo: null }, 'Amostra aprovada e estoque reservado.');
+  } else {
+    const motivo = (prompt('Motivo da reprovação:') || '').trim();
+    if (!motivo) return;
+    await amostraAcao('decidir_amostra', { p_id: id, p_aprovar: false, p_motivo: motivo }, 'Amostra reprovada.');
+  }
+}
+async function amostraRetirar(id){
+  if (!confirm('Confirmar a retirada? O estoque será baixado agora e não dá para desfazer por aqui.')) return;
+  await amostraAcao('retirar_amostra', { p_id: id }, 'Retirada registrada e estoque baixado.');
+}
+async function amostraCancelar(id){
+  if (!confirm('Cancelar esta solicitação? Se estiver aprovada, a reserva do estoque será liberada.')) return;
+  await amostraAcao('cancelar_amostra', { p_id: id }, 'Solicitação cancelada.');
 }
 
 // ===================== NOVA VISITA =====================
@@ -1830,7 +1991,7 @@ function painelRenderEstoque(){
 
   const porGrupo = {};
   lista.forEach(r => { (porGrupo[r.grupo] = porGrupo[r.grupo] || []).push(r); });
-  $('painelEstoqueTabela').innerHTML = '<div class="table-wrap"><table><thead><tr><th>Produto</th><th>Unidade</th><th style="text-align:right">Em estoque</th><th style="text-align:right">Reservado em propostas</th><th style="text-align:right">Disponível</th></tr></thead><tbody>'+
+  $('painelEstoqueTabela').innerHTML = '<div class="table-wrap"><table><thead><tr><th>Produto</th><th>Unidade</th><th style="text-align:right">Em estoque</th><th style="text-align:right">Reservado (propostas e amostras)</th><th style="text-align:right">Disponível</th></tr></thead><tbody>'+
     Object.keys(porGrupo).sort((a,b) => a.localeCompare(b,'pt-BR')).map(g =>
       '<tr><td colspan="5" style="background:#F4ECE4;font-weight:700;font-size:.78rem;letter-spacing:.04em;color:var(--bordo-dark)">'+esc(g.toUpperCase())+'</td></tr>'+
       porGrupo[g].map(r => {
