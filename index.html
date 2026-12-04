@@ -160,6 +160,7 @@
   <div class="tab" id="tabAging" data-tab="aging" onclick="mudarTab('aging')">⏳ Aging de Clientes</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
   <div class="tab" id="tabAmostras" data-tab="amostras" onclick="mudarTab('amostras')">🎁 Amostras</div>
+  <div class="tab" id="tabDemandas" data-tab="demandas" onclick="mudarTab('demandas')">📋 Demandas</div>
 </nav>
 
 <main id="mainContent"><div class="loading">Carregando…</div></main>
@@ -469,6 +470,7 @@ async function mudarTab(tab){
   else if (tab === 'aging') await renderAging();
   else if (tab === 'lojafab') await renderLojaFab();
   else if (tab === 'amostras') await renderAmostras();
+  else if (tab === 'demandas') await renderDemandas();
 }
 
 // ===================== FREEZERS =====================
@@ -1052,6 +1054,316 @@ async function amostraCancelar(id){
   await amostraAcao('cancelar_amostra', { p_id: id }, 'Solicitação cancelada.');
 }
 
+// ===================== DEMANDAS DE PRODUÇÃO =====================
+// O comercial registra o que o cliente precisa (mesmo sem estoque); a fábrica vê o consolidado e prioriza a produção.
+let demProdutos = [], demLista = [], demFreezers = [], demConsolidado = [], demRuptura = [];
+let demItensForm = [{ codigo_pa:'', quantidade:1 }], demSubTab = 'minhas', demFiltroStatus = 'abertas', demNvItens = [];
+const DEM_STATUS = {
+  aberta:      { label:'Aberta', bg:'#FDF3E3', cor:'#B8860B' },
+  em_producao: { label:'Em produção', bg:'#E8F0FA', cor:'#2B5C9E' },
+  atendida:    { label:'Atendida', bg:'#E8F3EA', cor:'#2E7D32' },
+  cancelada:   { label:'Cancelada', bg:'#EEE', cor:'#777' },
+};
+const fmtDem = n => Number(n||0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+function demProd(cod){ return demProdutos.find(p => p.codigo === cod); }
+function demQtd(q, upc, un){
+  return Number(upc) > 1 ? fmtDem(q)+' un ('+fmtDem(Number(q)/Number(upc))+' cx)' : fmtDem(q)+' '+(un||'');
+}
+function demDataBR(d){ return d ? fmtData(String(d).slice(0,10)) : '—'; }
+
+async function renderDemandas(){
+  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
+  demItensForm = [{ codigo_pa:'', quantidade:1 }];
+  const [prodR, listR, fzR] = await Promise.all([
+    sb.rpc('freezer_estoque_disponivel_painel'),
+    sb.from('freezer_demandas').select('*, freezer_demanda_itens(*)').order('criado_em', { ascending:false }).limit(300),
+    sb.from('freezers').select('id, ponto_venda, rede, codigo_cliente').eq('status','ativo').order('ponto_venda'),
+  ]);
+  if (listR.error){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro ao carregar demandas: '+esc(listR.error.message)+'</div></div>'; return; }
+  demProdutos = (prodR.data || []).slice().sort((a,b) => (a.produto||'').localeCompare(b.produto||'','pt-BR'));
+  demLista = listR.data || [];
+  demFreezers = fzR.data || [];
+  demSubTab = 'minhas';
+
+  $('mainContent').innerHTML =
+    (souBackoffice ?
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
+        '<button class="btn btn-sm" id="demBtnMinhas" onclick="demMudarSubTab(\'minhas\')">📝 Registrar e acompanhar</button>'+
+        '<button class="btn btn-outline btn-sm" id="demBtnCons" onclick="demMudarSubTab(\'consolidado\')">🏭 Consolidado para a produção</button>'+
+        '<button class="btn btn-outline btn-sm" id="demBtnRup" onclick="demMudarSubTab(\'ruptura\')">⚠️ Ruptura</button>'+
+      '</div>' : '')+
+    '<div id="demPainelMinhas">'+
+      '<div class="card">'+
+        '<h2 style="margin:0 0 4px">📋 Registrar demanda de produção</h2>'+
+        '<p class="hint" style="margin-top:0">Registre o que o cliente precisa, <strong>mesmo que não haja estoque</strong>. A fábrica usa essas demandas para decidir o que produzir.</p>'+
+        '<div class="row" style="gap:12px">'+
+          '<div class="field" style="flex:2;min-width:240px"><label>Cliente ou freezer</label><input class="inp" id="demCliente" list="demFreezersList" placeholder="Digite para buscar um freezer ou escreva o nome do cliente"></div>'+
+          '<div class="field" style="flex:1;min-width:150px"><label>Precisa até</label><input class="inp" type="date" id="demData"></div>'+
+          '<div class="field" style="flex:1;min-width:130px"><label>Urgência</label><select class="inp" id="demUrg"><option value="normal">Normal</option><option value="urgente">🔥 Urgente</option></select></div>'+
+        '</div>'+
+        '<datalist id="demFreezersList">'+demFreezers.map(f => '<option value="'+esc((f.codigo_cliente?'['+f.codigo_cliente+'] ':'')+f.ponto_venda)+'"></option>').join('')+'</datalist>'+
+        '<div id="demItensForm"></div>'+
+        '<div class="field" style="margin-top:8px"><label>Observação (opcional)</label><textarea class="inp" id="demObs" rows="2" placeholder="Ex: cliente ficou sem o produto desde o incêndio, pedido fixo semanal…"></textarea></div>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
+          '<button class="btn-outline btn btn-sm" onclick="demAddItem()">+ Adicionar produto</button>'+
+          '<button class="btn btn-sm" id="demBtnEnviar" onclick="demEnviar()">Registrar demanda</button>'+
+        '</div>'+
+        '<div id="demMsg" class="msg"></div>'+
+      '</div>'+
+      '<div class="card">'+
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
+          '<h2 style="margin:0">Demandas registradas</h2>'+
+          '<select class="inp" id="demFiltro" style="max-width:230px" onchange="demFiltroStatus=this.value;demRenderLista()">'+
+            '<option value="abertas">Em aberto (abertas / em produção)</option><option value="aberta">Abertas</option><option value="em_producao">Em produção</option>'+
+            '<option value="atendida">Atendidas</option><option value="cancelada">Canceladas</option><option value="todas">Todas</option>'+
+          '</select>'+
+        '</div>'+
+        (souBackoffice ? '' : '<p class="hint">Mostrando só as suas demandas.</p>')+
+        '<div id="demLista" style="margin-top:10px"></div>'+
+      '</div>'+
+    '</div>'+
+    '<div id="demPainelCons" style="display:none"></div>'+
+    '<div id="demPainelRup" style="display:none"></div>';
+  $('demFiltro').value = demFiltroStatus;
+  demRenderItensForm();
+  demRenderLista();
+}
+
+async function demMudarSubTab(tab){
+  demSubTab = tab;
+  $('demPainelMinhas').style.display = tab === 'minhas' ? '' : 'none';
+  $('demPainelCons').style.display = tab === 'consolidado' ? '' : 'none';
+  $('demPainelRup').style.display = tab === 'ruptura' ? '' : 'none';
+  $('demBtnMinhas').classList.toggle('btn-outline', tab !== 'minhas');
+  $('demBtnCons').classList.toggle('btn-outline', tab !== 'consolidado');
+  $('demBtnRup').classList.toggle('btn-outline', tab !== 'ruptura');
+  if (tab === 'consolidado') await demCarregarConsolidado();
+  if (tab === 'ruptura') demRenderRuptura();
+}
+
+function demRenderItensForm(){
+  $('demItensForm').innerHTML = demItensForm.map((it, i) => {
+    const p = demProd(it.codigo_pa), upc = p && Number(p.unidades_por_caixa) > 1 ? Number(p.unidades_por_caixa) : 0;
+    return '<div class="row" style="gap:8px;align-items:flex-end;margin-bottom:6px">'+
+      '<div class="field" style="flex:3;min-width:220px;margin-bottom:0"><label>'+(i===0?'Produto':'&nbsp;')+'</label>'+
+        '<select class="inp" onchange="demItensForm['+i+'].codigo_pa=this.value;demRenderItensForm()">'+
+          '<option value="">— escolha o produto —</option>'+
+          demProdutos.map(q => '<option value="'+esc(q.codigo)+'"'+(q.codigo===it.codigo_pa?' selected':'')+'>'+esc(q.produto)+' — '+(Number(q.disponivel)>0 ? 'disp.: '+fmtDem(q.disponivel)+' '+esc(q.unidade||'') : 'sem estoque')+'</option>').join('')+
+        '</select></div>'+
+      '<div class="field" style="flex:1;min-width:120px;max-width:170px;margin-bottom:0"><label>'+(i===0?'Quantidade ('+(upc?'caixas de '+upc+' un':esc((p&&p.unidade)||'un'))+')':'&nbsp;')+'</label>'+
+        '<input class="inp" type="number" min="0.01" step="'+(upc?1:'any')+'" value="'+esc(it.quantidade)+'" onchange="demItensForm['+i+'].quantidade=this.value"></div>'+
+      (demItensForm.length>1 ? '<button class="btn-danger" onclick="demRemoverItem('+i+')">🗑️</button>' : '')+
+    '</div>';
+  }).join('');
+}
+function demAddItem(){ demItensForm.push({ codigo_pa:'', quantidade:1 }); demRenderItensForm(); }
+function demRemoverItem(i){ demItensForm.splice(i,1); demRenderItensForm(); }
+
+async function demEnviar(){
+  const texto = $('demCliente').value.trim();
+  if (!texto){ showMsg('demMsg','Informe o cliente ou freezer.','err'); return; }
+  const fz = demFreezers.find(f => ((f.codigo_cliente?'['+f.codigo_cliente+'] ':'')+f.ponto_venda) === texto);
+  const itens = [];
+  for (const it of demItensForm){
+    if (!it.codigo_pa) continue;
+    const p = demProd(it.codigo_pa), q = Number(it.quantidade), upc = p && Number(p.unidades_por_caixa) > 1 ? Number(p.unidades_por_caixa) : 1;
+    if (!(q > 0)){ showMsg('demMsg','A quantidade de cada produto precisa ser maior que zero.','err'); return; }
+    itens.push({ codigo_pa: it.codigo_pa, quantidade: q * upc });
+  }
+  if (!itens.length){ showMsg('demMsg','Escolha pelo menos um produto.','err'); return; }
+  const btn = $('demBtnEnviar'); btn.disabled = true; btn.textContent = 'Registrando…';
+  const { error } = await sb.rpc('registrar_demanda', {
+    p_cliente: fz ? fz.ponto_venda : texto, p_freezer_id: fz ? fz.id : null,
+    p_data_necessaria: $('demData').value || null, p_urgencia: $('demUrg').value,
+    p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_origem: 'manual' });
+  btn.disabled = false; btn.textContent = 'Registrar demanda';
+  if (error){ showMsg('demMsg','Erro: '+error.message,'err'); return; }
+  await renderDemandas();
+  showMsg('demMsg','Demanda registrada! A fábrica já consegue ver no consolidado.','ok');
+}
+
+function demRenderLista(){
+  const f = demFiltroStatus;
+  const ordem = { aberta:0, em_producao:1, atendida:2, cancelada:3 };
+  const lista = demLista
+    .filter(d => f === 'todas' ? true : f === 'abertas' ? (d.status === 'aberta' || d.status === 'em_producao') : d.status === f)
+    .sort((a,b) => (ordem[a.status]-ordem[b.status]) || ((b.urgencia==='urgente')-(a.urgencia==='urgente')) || (b.criado_em||'').localeCompare(a.criado_em||''));
+  const el = $('demLista');
+  if (!lista.length){ el.innerHTML = '<div class="empty">Nenhuma demanda neste filtro.</div>'; return; }
+  el.innerHTML = lista.map(d => {
+    const st = DEM_STATUS[d.status] || { label:d.status, bg:'#EEE', cor:'#555' };
+    const souDono = meuPerfil && d.solicitante_id === meuPerfil.id;
+    const itens = (d.freezer_demanda_itens || []).slice().sort((x,y) => (x.produto_nome||'').localeCompare(y.produto_nome||'','pt-BR'));
+    const b = [];
+    if (souBackoffice){
+      if (d.status === 'aberta') b.push('<button class="btn btn-sm" onclick="demStatus(\''+d.id+'\',\'em_producao\')">▶ Em produção</button>');
+      if (d.status === 'aberta' || d.status === 'em_producao') b.push('<button class="btn btn-sm" onclick="demStatus(\''+d.id+'\',\'atendida\')">✅ Atendida</button>');
+      if (d.status === 'em_producao' || d.status === 'atendida' || d.status === 'cancelada') b.push('<button class="btn-outline btn btn-sm" onclick="demStatus(\''+d.id+'\',\'aberta\')">↩ Reabrir</button>');
+      if (d.status === 'aberta' || d.status === 'em_producao') b.push('<button class="btn-danger" onclick="demStatus(\''+d.id+'\',\'cancelada\')">Cancelar</button>');
+    } else if (souDono && d.status === 'aberta'){
+      b.push('<button class="btn-danger" onclick="demStatus(\''+d.id+'\',\'cancelada\')">Cancelar</button>');
+    }
+    return '<div class="card" style="margin:0 0 10px;border-left:4px solid '+st.cor+'">'+
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">'+
+        '<div><strong>'+esc(d.cliente)+'</strong>'+(d.urgencia==='urgente'?' <span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 Urgente</span>':'')+
+          '<div class="hint" style="margin:2px 0 0">Por '+esc(d.solicitante_nome)+' em '+demDataBR(d.criado_em)+' · Precisa até: <strong>'+demDataBR(d.data_necessaria)+'</strong>'+(d.origem==='nova_visita'?' · gerada na Nova Visita':'')+'</div></div>'+
+        '<span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+esc(st.label)+'</span>'+
+      '</div>'+
+      (d.observacao ? '<p style="margin:8px 0 6px;font-size:.85rem"><strong>Obs.:</strong> '+esc(d.observacao)+'</p>' : '')+
+      '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Quantidade</th></tr></thead><tbody>'+
+        itens.map(i => { const p = demProd(i.codigo_pa); return '<tr><td>'+esc(i.produto_nome)+'</td><td style="text-align:right">'+demQtd(i.quantidade, p && p.unidades_por_caixa, i.unidade)+'</td></tr>'; }).join('')+
+      '</tbody></table></div>'+
+      (d.atualizado_por_nome && d.status !== 'aberta' ? '<p class="hint" style="margin:6px 0 0">Atualizada por '+esc(d.atualizado_por_nome)+' em '+demDataBR(d.atualizado_em)+'</p>' : '')+
+      (b.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+b.join('')+'</div>' : '')+
+    '</div>';
+  }).join('');
+}
+
+async function demStatus(id, status){
+  if (status === 'cancelada' && !confirm('Cancelar esta demanda?')) return;
+  const { error } = await sb.rpc('atualizar_status_demanda', { p_id: id, p_status: status });
+  if (error){ alert('Erro: '+error.message); return; }
+  await renderDemandas();
+}
+
+// ----- Consolidado para a produção (fábrica) -----
+async function demCarregarConsolidado(){
+  const el = $('demPainelCons');
+  el.innerHTML = '<div class="loading">Carregando…</div>';
+  const { data, error } = await sb.rpc('freezer_demanda_consolidada');
+  if (error){ el.innerHTML = '<div class="card"><div class="empty">Erro: '+esc(error.message)+'</div></div>'; return; }
+  demConsolidado = data || [];
+  el.innerHTML =
+    '<div id="demConsStats" class="stat-box"></div>'+
+    '<div class="card">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
+        '<h2 style="margin:0">🏭 O que produzir</h2>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
+          '<input class="inp" id="demConsBusca" placeholder="Buscar produto…" style="min-width:190px" oninput="demRenderConsolidado()">'+
+          '<label style="font-size:.82rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="demConsSoFalta" onchange="demRenderConsolidado()"> Só o que falta produzir</label>'+
+          '<button class="btn-outline btn btn-sm" onclick="demCarregarConsolidado()">🔄 Atualizar</button>'+
+        '</div>'+
+      '</div>'+
+      '<p class="hint" style="margin-top:6px">Soma das demandas <strong>abertas e em produção</strong> por produto, contra o estoque <strong>disponível</strong> (já sem as reservas de propostas e amostras). <strong>Falta produzir</strong> = demanda − disponível. Urgentes e datas mais próximas primeiro.</p>'+
+      '<div id="demConsTabela" style="margin-top:10px"></div>'+
+    '</div>';
+  demRenderConsolidado();
+}
+function demRenderConsolidado(){
+  const todos = demConsolidado;
+  const comFalta = todos.filter(r => Number(r.falta) > 0).length;
+  $('demConsStats').innerHTML =
+    '<div class="stat"><div class="num">'+todos.length+'</div><div class="lbl">Produtos com demanda</div></div>'+
+    '<div class="stat"><div class="num" style="color:'+(comFalta?'#B43C3C':'#2E7D32')+'">'+comFalta+'</div><div class="lbl">Precisam produzir</div></div>'+
+    '<div class="stat"><div class="num" style="color:#B43C3C">'+todos.filter(r => r.urgente).length+'</div><div class="lbl">Com pedido urgente</div></div>';
+  const busca = (($('demConsBusca')||{}).value || '').trim().toLowerCase(), soFalta = !!($('demConsSoFalta')||{}).checked;
+  const lista = todos.filter(r => (!soFalta || Number(r.falta) > 0) && (!busca || (r.produto||'').toLowerCase().includes(busca)));
+  if (!lista.length){ $('demConsTabela').innerHTML = '<div class="empty">'+(todos.length ? 'Nenhum produto neste filtro.' : 'Nenhuma demanda em aberto no momento. 🎉')+'</div>'; return; }
+  $('demConsTabela').innerHTML = '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Demanda em aberto</th><th style="text-align:right">Em produção</th><th style="text-align:right">Disponível</th><th style="text-align:right">Falta produzir</th><th>Clientes</th><th>Precisa até</th></tr></thead><tbody>'+
+    lista.map(r => {
+      const upc = r.unidades_por_caixa, falta = Number(r.falta);
+      const det = (r.detalhes || []).map(x => '<li>'+esc(x.cliente)+' — '+demQtd(x.quantidade, upc, r.unidade)+' · '+esc((DEM_STATUS[x.status]||{}).label||x.status)+(x.urgencia==='urgente'?' · 🔥 urgente':'')+(x.data_necessaria?' · até '+demDataBR(x.data_necessaria):'')+'</li>').join('');
+      return '<tr>'+
+        '<td><strong>'+esc(r.produto)+'</strong>'+(r.urgente?' <span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥</span>':'')+'<div style="font-size:.74rem;color:var(--text-light)">'+esc(r.grupo)+'</div></td>'+
+        '<td style="text-align:right">'+demQtd(r.total_aberto, upc, r.unidade)+'</td>'+
+        '<td style="text-align:right">'+(Number(r.em_producao)>0 ? demQtd(r.em_producao, upc, r.unidade) : '—')+'</td>'+
+        '<td style="text-align:right">'+demQtd(r.disponivel, upc, r.unidade)+'</td>'+
+        '<td style="text-align:right;font-weight:700;color:'+(falta>0?'#B43C3C':'#2E7D32')+'">'+(falta>0 ? demQtd(falta, upc, r.unidade) : 'Coberto pelo estoque')+'</td>'+
+        '<td><details><summary style="cursor:pointer">'+r.clientes+' cliente'+(r.clientes>1?'s':'')+'</summary><ul style="margin:6px 0 0 16px;font-size:.78rem">'+det+'</ul></details></td>'+
+        '<td>'+demDataBR(r.data_mais_cedo)+'</td>'+
+      '</tr>';
+    }).join('')+'</tbody></table></div>';
+}
+
+// ----- Ruptura: o que foi pedido e não atendido -----
+function demRenderRuptura(){
+  const hoje = new Date().toISOString().slice(0,10);
+  $('demPainelRup').innerHTML =
+    '<div class="card">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
+        '<h2 style="margin:0">⚠️ Ruptura — pedido × atendido</h2>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
+          '<label style="font-size:.82rem">De</label><input class="inp" type="date" id="demRupIni" value="'+hoje.slice(0,7)+'-01" style="max-width:150px">'+
+          '<label style="font-size:.82rem">até</label><input class="inp" type="date" id="demRupFim" value="'+hoje+'" style="max-width:150px">'+
+          '<button class="btn btn-sm" onclick="demCarregarRuptura()">Gerar</button>'+
+          '<button class="btn-outline btn btn-sm" onclick="demExportarRuptura()">📥 Exportar Excel</button>'+
+        '</div>'+
+      '</div>'+
+      '<p class="hint" style="margin-top:6px">Considera as demandas registradas no período (sem as canceladas). <strong>Pendente</strong> = ainda aberta ou em produção; <strong>Atendido</strong> = marcada como atendida.</p>'+
+      '<div id="demRupTabela" style="margin-top:10px"><div class="loading">Carregando…</div></div>'+
+    '</div>';
+  demCarregarRuptura();
+}
+async function demCarregarRuptura(){
+  const ini = $('demRupIni').value, fim = $('demRupFim').value;
+  if (!ini || !fim){ $('demRupTabela').innerHTML = '<div class="empty">Informe o período.</div>'; return; }
+  const fimMais = new Date(fim+'T12:00:00'); fimMais.setDate(fimMais.getDate()+1);
+  const { data, error } = await sb.from('freezer_demandas').select('id, cliente, status, criado_em, freezer_demanda_itens(codigo_pa, produto_nome, unidade, quantidade)')
+    .gte('criado_em', ini+'T00:00:00-03:00').lt('criado_em', fimMais.toISOString().slice(0,10)+'T00:00:00-03:00').neq('status','cancelada').limit(2000);
+  if (error){ $('demRupTabela').innerHTML = '<div class="empty">Erro: '+esc(error.message)+'</div>'; return; }
+  const porProd = {};
+  (data||[]).forEach(d => (d.freezer_demanda_itens||[]).forEach(i => {
+    const x = porProd[i.codigo_pa] = porProd[i.codigo_pa] || { codigo:i.codigo_pa, produto:i.produto_nome, unidade:i.unidade, pedido:0, atendido:0, pendente:0, clientes:{} };
+    const q = Number(i.quantidade), atend = d.status === 'atendida';
+    x.pedido += q; if (atend) x.atendido += q; else x.pendente += q;
+    const c = x.clientes[d.cliente] = x.clientes[d.cliente] || { pedido:0, atendido:0, pendente:0 };
+    c.pedido += q; if (atend) c.atendido += q; else c.pendente += q;
+  }));
+  demRuptura = Object.values(porProd).sort((a,b) => b.pendente - a.pendente || a.produto.localeCompare(b.produto,'pt-BR'));
+  if (!demRuptura.length){ $('demRupTabela').innerHTML = '<div class="empty">Nenhuma demanda no período.</div>'; return; }
+  $('demRupTabela').innerHTML = '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Pedido</th><th style="text-align:right">Atendido</th><th style="text-align:right">Pendente</th><th>Por cliente</th></tr></thead><tbody>'+
+    demRuptura.map(r => {
+      const p = demProd(r.codigo), upc = p && p.unidades_por_caixa;
+      const cl = Object.keys(r.clientes).sort().map(n => '<li>'+esc(n)+' — pedido '+demQtd(r.clientes[n].pedido, upc, r.unidade)+(r.clientes[n].pendente>0?' · <strong style="color:#B43C3C">pendente '+demQtd(r.clientes[n].pendente, upc, r.unidade)+'</strong>':' · atendido')+'</li>').join('');
+      return '<tr><td><strong>'+esc(r.produto)+'</strong></td><td style="text-align:right">'+demQtd(r.pedido, upc, r.unidade)+'</td><td style="text-align:right">'+demQtd(r.atendido, upc, r.unidade)+'</td>'+
+        '<td style="text-align:right;font-weight:700;color:'+(r.pendente>0?'#B43C3C':'#2E7D32')+'">'+demQtd(r.pendente, upc, r.unidade)+'</td>'+
+        '<td><details><summary style="cursor:pointer">'+Object.keys(r.clientes).length+' cliente(s)</summary><ul style="margin:6px 0 0 16px;font-size:.78rem">'+cl+'</ul></details></td></tr>';
+    }).join('')+'</tbody></table></div>';
+}
+function demExportarRuptura(){
+  if (!demRuptura.length){ alert('Gere o relatório primeiro (e confira se há demandas no período).'); return; }
+  const a1 = [['Código','Produto','Unidade','Pedido','Atendido','Pendente']];
+  const a2 = [['Código','Produto','Unidade','Cliente','Pedido','Atendido','Pendente']];
+  demRuptura.forEach(r => {
+    a1.push([r.codigo, r.produto, r.unidade, r.pedido, r.atendido, r.pendente]);
+    Object.keys(r.clientes).sort().forEach(n => a2.push([r.codigo, r.produto, r.unidade, n, r.clientes[n].pedido, r.clientes[n].atendido, r.clientes[n].pendente]));
+  });
+  const wb = XLSX.utils.book_new();
+  const w1 = XLSX.utils.aoa_to_sheet(a1); w1['!cols'] = [{wch:12},{wch:38},{wch:9},{wch:12},{wch:12},{wch:12}];
+  const w2 = XLSX.utils.aoa_to_sheet(a2); w2['!cols'] = [{wch:12},{wch:38},{wch:9},{wch:34},{wch:12},{wch:12},{wch:12}];
+  XLSX.utils.book_append_sheet(wb, w1, 'Por produto'); XLSX.utils.book_append_sheet(wb, w2, 'Por cliente e produto');
+  XLSX.writeFile(wb, 'ruptura_demandas_'+$('demRupIni').value+'_a_'+$('demRupFim').value+'.xlsx');
+}
+
+// ----- Nova Visita: sem estoque -> registrar como demanda -----
+async function nvMostrarAcaoDemanda(){
+  await atualizarEstoqueProdutos(); // posição atual do estoque
+  demNvItens = itensVisitaAtual.map(it => {
+    const p = produtoDoItem(it);
+    if (!p || p.estoque_disp == null) return null;
+    const q = Number(it.quantidade) || 0, need = q * (it.unidade === 'caixa' ? upcProduto(p) : 1);
+    return need > p.estoque_disp ? { produto_id: it.produto_id, produto_avulso_id: it.produto_avulso_id, unidade: it.unidade, quantidade: q, produto_nome: it.produto_nome } : null;
+  }).filter(Boolean);
+  const el = $('nvDemandaAcao');
+  if (!el) return;
+  el.innerHTML = demNvItens.length
+    ? '<button class="btn-outline btn btn-sm" onclick="nvRegistrarDemanda()">📋 Registrar o que falta como demanda de produção</button>'
+    : '';
+}
+async function nvRegistrarDemanda(){
+  if (!demNvItens.length) return;
+  const fid = $('nvFreezer').value;
+  const fz = (freezersCache || []).find(f => f.id === fid);
+  if (!fz){ alert('Selecione o freezer da visita primeiro.'); return; }
+  if (!confirm('Registrar como demanda de produção para "'+fz.ponto_venda+'"?\n\n'+demNvItens.map(i => '• '+i.produto_nome+': '+i.quantidade+' '+(i.unidade==='caixa'?'cx':'un')).join('\n'))) return;
+  const { error } = await sb.rpc('registrar_demanda', {
+    p_cliente: fz.ponto_venda, p_freezer_id: fz.id, p_data_necessaria: null, p_urgencia: 'normal',
+    p_observacao: 'Gerada na Nova Visita por falta de estoque.', p_itens: demNvItens, p_origem: 'nova_visita' });
+  if (error){ showMsg('nvMsg','Erro ao registrar a demanda: '+error.message,'err'); return; }
+  $('nvDemandaAcao').innerHTML = '';
+  showMsg('nvMsg','Demanda registrada! A fábrica já vê o que precisa produzir. A proposta continua sem ser criada por falta de estoque.','ok');
+}
+
 // ===================== NOVA VISITA =====================
 
 async function carregarProdutosFreezer(){
@@ -1181,6 +1493,7 @@ async function renderNovaVisita(){
 
       '<div class="modal-actions" style="margin-top:20px"><button class="btn" onclick="salvarVisita()" id="btnSalvarVisita">Salvar Visita</button></div>'+
       '<div class="msg" id="nvMsg"></div>'+
+      '<div id="nvDemandaAcao" style="margin-top:8px"></div>'+
     '</div>';
 
   renderItensVisita();
@@ -1319,6 +1632,7 @@ async function salvarVisita(){
 
   const btn = $('btnSalvarVisita');
   btn.disabled = true; btn.textContent = 'Salvando…';
+  if ($('nvDemandaAcao')) $('nvDemandaAcao').innerHTML = '';
 
   // Estoque da fábrica: sem saldo disponível não há proposta (o servidor confere de novo e reserva os itens).
   if (itensVisitaAtual.length){
@@ -1326,6 +1640,7 @@ async function salvarVisita(){
     if (chkErr){ showMsg('nvMsg', 'Erro ao consultar o estoque da fábrica: '+chkErr.message, 'err'); btn.disabled=false; btn.textContent='Salvar Visita'; return; }
     const faltas = (chk||[]).filter(c => c.controlado && !c.ok);
     if (faltas.length){
+      await nvMostrarAcaoDemanda();
       showMsg('nvMsg', 'Sem estoque na fábrica — a proposta não foi criada:\n'+faltas.map(c => '• '+c.produto_nome+': pedido '+Number(c.solicitado).toLocaleString('pt-BR')+', disponível '+Number(c.disponivel).toLocaleString('pt-BR')).join('\n')+'\nAjuste as quantidades ou remova os itens sem estoque.', 'err');
       btn.disabled=false; btn.textContent='Salvar Visita'; return;
     }
