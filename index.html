@@ -1058,7 +1058,7 @@ async function amostraCancelar(id){
 // O comercial registra o que o cliente precisa (mesmo sem estoque); a fábrica vê o consolidado e prioriza a produção.
 let demProdutos = [], demLista = [], demFreezers = [], demConsolidado = [], demRuptura = [];
 let demItensForm = [{ codigo_pa:'', quantidade:1 }], demSubTab = 'minhas', demFiltroStatus = 'abertas', demNvItens = [];
-let demEditandoId = null, demEditOriginal = null;
+let demEditandoId = null, demEditOriginal = null, demTabelas = [], demValores = {}, demTabelaNome = {};
 const DEM_STATUS = {
   aberta:      { label:'Aberta', bg:'#FDF3E3', cor:'#B8860B' },
   em_producao: { label:'Em produção', bg:'#E8F0FA', cor:'#2B5C9E' },
@@ -1076,16 +1076,24 @@ async function renderDemandas(){
   $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
   demItensForm = [{ codigo_pa:'', quantidade:1 }];
   demEditandoId = null; demEditOriginal = null;
-  const [prodR, listR, fzR] = await Promise.all([
+  const [prodR, listR, fzR, tabR] = await Promise.all([
     sb.rpc('freezer_estoque_disponivel_painel'),
     sb.from('freezer_demandas').select('*, freezer_demanda_itens(*)').order('criado_em', { ascending:false }).limit(300),
     sb.from('freezers').select('id, ponto_venda, rede, codigo_cliente').eq('status','ativo').order('ponto_venda'),
+    sb.from('freezer_tabelas_preco').select('id, nome, padrao').eq('ativo', true).order('nome'),
   ]);
   if (listR.error){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro ao carregar demandas: '+esc(listR.error.message)+'</div></div>'; return; }
   demProdutos = (prodR.data || []).slice().sort((a,b) => (a.produto||'').localeCompare(b.produto||'','pt-BR'));
   demLista = listR.data || [];
   demFreezers = fzR.data || [];
+  demTabelas = tabR.data || [];
   demSubTab = 'minhas';
+  // preço de venda de cada item (mesma regra da proposta); se falhar, a lista aparece sem preços
+  demValores = {}; demTabelaNome = {};
+  if (demLista.length){
+    const valR = await sb.rpc('freezer_demanda_valores', { p_ids: demLista.map(d => d.id) });
+    (valR.data || []).forEach(v => { demValores[v.demanda_id+'|'+v.codigo_pa] = v; if (v.tabela_nome) demTabelaNome[v.demanda_id] = v.tabela_nome; });
+  }
 
   $('mainContent').innerHTML =
     (souBackoffice ?
@@ -1102,6 +1110,8 @@ async function renderDemandas(){
           '<div class="field" style="flex:2;min-width:240px"><label>Cliente ou freezer</label><input class="inp" id="demCliente" list="demFreezersList" placeholder="Digite para buscar um freezer ou escreva o nome do cliente"></div>'+
           '<div class="field" style="flex:1;min-width:150px"><label>Precisa até</label><input class="inp" type="date" id="demData"></div>'+
           '<div class="field" style="flex:1;min-width:130px"><label>Urgência</label><select class="inp" id="demUrg"><option value="normal">Normal</option><option value="urgente">🔥 Urgente</option></select></div>'+
+          '<div class="field" style="flex:1;min-width:200px"><label>Tabela de preço</label><select class="inp" id="demTabela"><option value="">Automática (tabela do freezer ou a padrão)</option>'+
+            demTabelas.map(t => '<option value="'+t.id+'">'+esc(t.nome)+(t.padrao?' (padrão)':'')+'</option>').join('')+'</select></div>'+
         '</div>'+
         '<datalist id="demFreezersList">'+demFreezers.map(f => '<option value="'+esc((f.codigo_cliente?'['+f.codigo_cliente+'] ':'')+f.ponto_venda)+'"></option>').join('')+'</datalist>'+
         '<div id="demItensForm"></div>'+
@@ -1181,9 +1191,9 @@ async function demEnviar(){
   const btn = $('demBtnEnviar'); btn.disabled = true; btn.textContent = editando ? 'Salvando…' : 'Registrando…';
   const { error } = editando
     ? await sb.rpc('editar_demanda', { p_id: demEditandoId, p_cliente: cliente, p_freezer_id: fzId, p_data_necessaria: $('demData').value || null,
-        p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens })
+        p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_tabela_preco_id: $('demTabela').value || null })
     : await sb.rpc('registrar_demanda', { p_cliente: cliente, p_freezer_id: fzId, p_data_necessaria: $('demData').value || null,
-        p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_origem: 'manual' });
+        p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_origem: 'manual', p_tabela_preco_id: $('demTabela').value || null });
   btn.disabled = false; btn.textContent = editando ? 'Salvar alterações' : 'Registrar demanda';
   if (error){ showMsg('demMsg','Erro: '+error.message,'err'); return; }
   await renderDemandas();
@@ -1228,12 +1238,25 @@ function demRenderLista(){
     return '<div class="card" style="margin:0 0 10px;border-left:4px solid '+st.cor+'">'+
       '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">'+
         '<div><strong>'+esc(d.cliente)+'</strong>'+(d.urgencia==='urgente'?' <span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 Urgente</span>':'')+
-          '<div class="hint" style="margin:2px 0 0">Por '+esc(d.solicitante_nome)+' em '+demDataBR(d.criado_em)+' · Precisa até: <strong>'+demDataBR(d.data_necessaria)+'</strong>'+(d.origem==='nova_visita'?' · gerada na Nova Visita':'')+'</div></div>'+
+          '<div class="hint" style="margin:2px 0 0">Por '+esc(d.solicitante_nome)+' em '+demDataBR(d.criado_em)+' · Precisa até: <strong>'+demDataBR(d.data_necessaria)+'</strong>'+(d.origem==='nova_visita'?' · gerada na Nova Visita':'')+
+            (demTabelaNome[d.id] ? ' · Tabela: <strong>'+esc(demTabelaNome[d.id])+'</strong>'+(d.tabela_preco_id?'':' (automática)') : '')+'</div></div>'+
         '<span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+esc(st.label)+'</span>'+
       '</div>'+
       (d.observacao ? '<p style="margin:8px 0 6px;font-size:.85rem"><strong>Obs.:</strong> '+esc(d.observacao)+'</p>' : '')+
-      '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Quantidade</th></tr></thead><tbody>'+
-        itens.map(i => { const p = demProd(i.codigo_pa); return '<tr><td>'+esc(i.produto_nome)+'</td><td style="text-align:right">'+demQtd(i.quantidade, p && p.unidades_por_caixa, i.unidade)+'</td></tr>'; }).join('')+
+      '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Quantidade</th><th style="text-align:right">Preço de venda</th><th style="text-align:right">Valor</th></tr></thead><tbody>'+
+        itens.map(i => {
+          const p = demProd(i.codigo_pa), v = demValores[d.id+'|'+i.codigo_pa], upc = p && Number(p.unidades_por_caixa) > 1;
+          const sufixo = upc ? '/cx' : (/^cx/i.test(i.unidade||'') ? '/cx' : '/un');
+          return '<tr><td>'+esc(i.produto_nome)+'</td><td style="text-align:right">'+demQtd(i.quantidade, p && p.unidades_por_caixa, i.unidade)+'</td>'+
+            '<td style="text-align:right">'+(v && v.preco_venda != null ? fmtMoeda(v.preco_venda)+' <span style="color:var(--text-light);font-size:.74rem">'+sufixo+'</span>' : '<span title="Sem preço cadastrado para este produto">—</span>')+'</td>'+
+            '<td style="text-align:right">'+(v && v.valor != null ? fmtMoeda(v.valor) : '—')+'</td></tr>';
+        }).join('')+
+        (function(){
+          const vs = itens.map(i => demValores[d.id+'|'+i.codigo_pa]).filter(v => v && v.valor != null);
+          if (!vs.length) return '';
+          const semPreco = vs.length < itens.length;
+          return '<tr><td colspan="3" style="text-align:right;font-weight:700">Valor da demanda'+(semPreco?' <span style="font-weight:400;color:var(--text-light)">(sem os itens sem preço)</span>':'')+'</td><td style="text-align:right;font-weight:700;color:var(--bordo-dark)">'+fmtMoeda(vs.reduce((s,v) => s + Number(v.valor), 0))+'</td></tr>';
+        })()+
       '</tbody></table></div>'+
       (d.visita_id ? '<p class="hint" style="margin:6px 0 0;color:#2E7D32"><strong>🧾 Proposta gerada</strong> — acompanhe em Histórico, aguardando a efetivação.</p>' : '')+
       (d.atualizado_por_nome && d.status !== 'aberta' ? '<p class="hint" style="margin:6px 0 0">Atualizada por '+esc(d.atualizado_por_nome)+' em '+demDataBR(d.atualizado_em)+'</p>' : '')+
@@ -1250,6 +1273,7 @@ function demIniciarEdicao(id){
   $('demCliente').value = fz ? ((fz.codigo_cliente ? '['+fz.codigo_cliente+'] ' : '')+fz.ponto_venda) : d.cliente;
   $('demData').value = d.data_necessaria ? String(d.data_necessaria).slice(0,10) : '';
   $('demUrg').value = d.urgencia; $('demObs').value = d.observacao || '';
+  $('demTabela').value = d.tabela_preco_id || '';
   demItensForm = (d.freezer_demanda_itens || []).map(i => {
     const p = demProd(i.codigo_pa), upc = p && Number(p.unidades_por_caixa) > 1 ? Number(p.unidades_por_caixa) : 1;
     return { codigo_pa: i.codigo_pa, quantidade: Number(i.quantidade) / upc };
@@ -1413,7 +1437,7 @@ async function nvRegistrarDemanda(){
   if (!confirm('Registrar como demanda de produção para "'+fz.ponto_venda+'"?\n\n'+demNvItens.map(i => '• '+i.produto_nome+': '+i.quantidade+' '+(i.unidade==='caixa'?'cx':'un')).join('\n'))) return;
   const { error } = await sb.rpc('registrar_demanda', {
     p_cliente: fz.ponto_venda, p_freezer_id: fz.id, p_data_necessaria: null, p_urgencia: 'normal',
-    p_observacao: 'Gerada na Nova Visita por falta de estoque.', p_itens: demNvItens, p_origem: 'nova_visita' });
+    p_observacao: 'Gerada na Nova Visita por falta de estoque.', p_itens: demNvItens, p_origem: 'nova_visita', p_tabela_preco_id: fz.tabela_preco_id || null });
   if (error){ showMsg('nvMsg','Erro ao registrar a demanda: '+error.message,'err'); return; }
   $('nvDemandaAcao').innerHTML = '';
   showMsg('nvMsg','Demanda registrada! A fábrica já vê o que precisa produzir. A proposta continua sem ser criada por falta de estoque.','ok');
