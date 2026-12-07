@@ -1058,6 +1058,7 @@ async function amostraCancelar(id){
 // O comercial registra o que o cliente precisa (mesmo sem estoque); a fábrica vê o consolidado e prioriza a produção.
 let demProdutos = [], demLista = [], demFreezers = [], demConsolidado = [], demRuptura = [];
 let demItensForm = [{ codigo_pa:'', quantidade:1 }], demSubTab = 'minhas', demFiltroStatus = 'abertas', demNvItens = [];
+let demEditandoId = null, demEditOriginal = null;
 const DEM_STATUS = {
   aberta:      { label:'Aberta', bg:'#FDF3E3', cor:'#B8860B' },
   em_producao: { label:'Em produção', bg:'#E8F0FA', cor:'#2B5C9E' },
@@ -1074,6 +1075,7 @@ function demDataBR(d){ return d ? fmtData(String(d).slice(0,10)) : '—'; }
 async function renderDemandas(){
   $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
   demItensForm = [{ codigo_pa:'', quantidade:1 }];
+  demEditandoId = null; demEditOriginal = null;
   const [prodR, listR, fzR] = await Promise.all([
     sb.rpc('freezer_estoque_disponivel_painel'),
     sb.from('freezer_demandas').select('*, freezer_demanda_itens(*)').order('criado_em', { ascending:false }).limit(300),
@@ -1094,7 +1096,7 @@ async function renderDemandas(){
       '</div>' : '')+
     '<div id="demPainelMinhas">'+
       '<div class="card">'+
-        '<h2 style="margin:0 0 4px">📋 Registrar demanda de produção</h2>'+
+        '<h2 style="margin:0 0 4px" id="demFormTitulo">📋 Registrar demanda de produção</h2>'+
         '<p class="hint" style="margin-top:0">Registre o que o cliente precisa, <strong>mesmo que não haja estoque</strong>. A fábrica usa essas demandas para decidir o que produzir.</p>'+
         '<div class="row" style="gap:12px">'+
           '<div class="field" style="flex:2;min-width:240px"><label>Cliente ou freezer</label><input class="inp" id="demCliente" list="demFreezersList" placeholder="Digite para buscar um freezer ou escreva o nome do cliente"></div>'+
@@ -1107,6 +1109,7 @@ async function renderDemandas(){
         '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
           '<button class="btn-outline btn btn-sm" onclick="demAddItem()">+ Adicionar produto</button>'+
           '<button class="btn btn-sm" id="demBtnEnviar" onclick="demEnviar()">Registrar demanda</button>'+
+          '<button class="btn-outline btn btn-sm" id="demBtnCancelarEdicao" style="display:none" onclick="renderDemandas()">Cancelar edição</button>'+
         '</div>'+
         '<div id="demMsg" class="msg"></div>'+
       '</div>'+
@@ -1171,15 +1174,20 @@ async function demEnviar(){
     itens.push({ codigo_pa: it.codigo_pa, quantidade: q * upc });
   }
   if (!itens.length){ showMsg('demMsg','Escolha pelo menos um produto.','err'); return; }
-  const btn = $('demBtnEnviar'); btn.disabled = true; btn.textContent = 'Registrando…';
-  const { error } = await sb.rpc('registrar_demanda', {
-    p_cliente: fz ? fz.ponto_venda : texto, p_freezer_id: fz ? fz.id : null,
-    p_data_necessaria: $('demData').value || null, p_urgencia: $('demUrg').value,
-    p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_origem: 'manual' });
-  btn.disabled = false; btn.textContent = 'Registrar demanda';
+  const editando = !!demEditandoId;
+  // na edição, se o texto não mudou, mantém o freezer já vinculado (mesmo que ele não esteja mais na lista de ativos)
+  const fzId = fz ? fz.id : (editando && demEditOriginal && texto === demEditOriginal.cliente ? demEditOriginal.freezer_id : null);
+  const cliente = fz ? fz.ponto_venda : texto;
+  const btn = $('demBtnEnviar'); btn.disabled = true; btn.textContent = editando ? 'Salvando…' : 'Registrando…';
+  const { error } = editando
+    ? await sb.rpc('editar_demanda', { p_id: demEditandoId, p_cliente: cliente, p_freezer_id: fzId, p_data_necessaria: $('demData').value || null,
+        p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens })
+    : await sb.rpc('registrar_demanda', { p_cliente: cliente, p_freezer_id: fzId, p_data_necessaria: $('demData').value || null,
+        p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_origem: 'manual' });
+  btn.disabled = false; btn.textContent = editando ? 'Salvar alterações' : 'Registrar demanda';
   if (error){ showMsg('demMsg','Erro: '+error.message,'err'); return; }
   await renderDemandas();
-  showMsg('demMsg','Demanda registrada! A fábrica já consegue ver no consolidado.','ok');
+  showMsg('demMsg', editando ? 'Demanda atualizada.' : 'Demanda registrada! A fábrica já consegue ver no consolidado.', 'ok');
 }
 
 function demRenderLista(){
@@ -1195,6 +1203,20 @@ function demRenderLista(){
     const souDono = meuPerfil && d.solicitante_id === meuPerfil.id;
     const itens = (d.freezer_demanda_itens || []).slice().sort((x,y) => (x.produto_nome||'').localeCompare(y.produto_nome||'','pt-BR'));
     const b = [];
+    const emAberto = d.status === 'aberta' || d.status === 'em_producao';
+    if (emAberto && (souBackoffice || souDono) ){
+      const falta = itens.map(i => { const p = demProd(i.codigo_pa), disp = p ? Number(p.disponivel) : 0; return disp >= Number(i.quantidade) ? null : i.produto_nome+' (faltam '+demQtd(Number(i.quantidade)-disp, p && p.unidades_por_caixa, i.unidade)+')'; }).filter(Boolean);
+      if (falta.length){
+        b.push('<button class="btn-outline btn btn-sm" disabled style="opacity:.55;cursor:not-allowed" title="Estoque insuficiente">🧾 Transformar em proposta</button>');
+        b.push('<span class="hint" style="margin:0;align-self:center">Estoque insuficiente — '+esc(falta.join('; '))+'</span>');
+      } else {
+        b.push('<button class="btn btn-sm" onclick="demConverter(\''+d.id+'\')">🧾 Transformar em proposta</button>');
+        b.push('<span class="hint" style="margin:0;align-self:center;color:#2E7D32">✅ Estoque suficiente</span>');
+      }
+    }
+    if ((souBackoffice && emAberto) || (souDono && d.status === 'aberta')){
+      b.push('<button class="btn-outline btn btn-sm" onclick="demIniciarEdicao(\''+d.id+'\')">✏️ Editar</button>');
+    }
     if (souBackoffice){
       if (d.status === 'aberta') b.push('<button class="btn btn-sm" onclick="demStatus(\''+d.id+'\',\'em_producao\')">▶ Em produção</button>');
       if (d.status === 'aberta' || d.status === 'em_producao') b.push('<button class="btn btn-sm" onclick="demStatus(\''+d.id+'\',\'atendida\')">✅ Atendida</button>');
@@ -1213,10 +1235,43 @@ function demRenderLista(){
       '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Quantidade</th></tr></thead><tbody>'+
         itens.map(i => { const p = demProd(i.codigo_pa); return '<tr><td>'+esc(i.produto_nome)+'</td><td style="text-align:right">'+demQtd(i.quantidade, p && p.unidades_por_caixa, i.unidade)+'</td></tr>'; }).join('')+
       '</tbody></table></div>'+
+      (d.visita_id ? '<p class="hint" style="margin:6px 0 0;color:#2E7D32"><strong>🧾 Proposta gerada</strong> — acompanhe em Histórico, aguardando a efetivação.</p>' : '')+
       (d.atualizado_por_nome && d.status !== 'aberta' ? '<p class="hint" style="margin:6px 0 0">Atualizada por '+esc(d.atualizado_por_nome)+' em '+demDataBR(d.atualizado_em)+'</p>' : '')+
       (b.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+b.join('')+'</div>' : '')+
     '</div>';
   }).join('');
+}
+
+function demIniciarEdicao(id){
+  const d = demLista.find(x => x.id === id);
+  if (!d) return;
+  demEditandoId = id; demEditOriginal = { cliente: d.cliente, freezer_id: d.freezer_id || null };
+  const fz = d.freezer_id ? demFreezers.find(f => f.id === d.freezer_id) : null;
+  $('demCliente').value = fz ? ((fz.codigo_cliente ? '['+fz.codigo_cliente+'] ' : '')+fz.ponto_venda) : d.cliente;
+  $('demData').value = d.data_necessaria ? String(d.data_necessaria).slice(0,10) : '';
+  $('demUrg').value = d.urgencia; $('demObs').value = d.observacao || '';
+  demItensForm = (d.freezer_demanda_itens || []).map(i => {
+    const p = demProd(i.codigo_pa), upc = p && Number(p.unidades_por_caixa) > 1 ? Number(p.unidades_por_caixa) : 1;
+    return { codigo_pa: i.codigo_pa, quantidade: Number(i.quantidade) / upc };
+  });
+  demRenderItensForm();
+  $('demFormTitulo').textContent = '✏️ Editando demanda — '+d.cliente;
+  $('demBtnEnviar').textContent = 'Salvar alterações';
+  $('demBtnCancelarEdicao').style.display = '';
+  showMsg('demMsg', '', '');
+  $('demCliente').scrollIntoView({ behavior:'smooth', block:'center' });
+}
+
+async function demConverter(id){
+  const d = demLista.find(x => x.id === id);
+  if (!d) return;
+  if (!d.freezer_id){ alert('Vincule um freezer a esta demanda (botão Editar) antes de transformá-la em proposta.'); return; }
+  const itens = (d.freezer_demanda_itens || []);
+  if (!confirm('Transformar esta demanda em proposta para "'+d.cliente+'"?\n\n'+itens.map(i => '• '+i.produto_nome+': '+demQtd(i.quantidade, (demProd(i.codigo_pa)||{}).unidades_por_caixa, i.unidade)).join('\n')+'\n\nA proposta fica aguardando a efetivação e a demanda é marcada como atendida.')) return;
+  const { error } = await sb.rpc('converter_demanda_em_proposta', { p_id: id });
+  if (error){ alert('Não foi possível criar a proposta:\n'+error.message); await renderDemandas(); return; }
+  await renderDemandas();
+  showMsg('demMsg', 'Proposta criada para "'+d.cliente+'"! Ela está em Histórico, aguardando a efetivação.', 'ok');
 }
 
 async function demStatus(id, status){
