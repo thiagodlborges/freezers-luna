@@ -1097,6 +1097,7 @@ async function renderDemandas(){
   }
 
   $('mainContent').innerHTML =
+    '<div id="demResumo"></div>'+
     (souBackoffice ?
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
         '<button class="btn btn-sm" id="demBtnMinhas" onclick="demMudarSubTab(\'minhas\')">📝 Registrar e acompanhar</button>'+
@@ -1139,8 +1140,51 @@ async function renderDemandas(){
     '<div id="demPainelCons" style="display:none"></div>'+
     '<div id="demPainelRup" style="display:none"></div>';
   $('demFiltro').value = demFiltroStatus;
+  demRenderResumo();
   demRenderItensForm();
   demRenderLista();
+}
+
+// ----- Visão geral: totais de demandas -----
+function demValorDemanda(d){
+  return (d.freezer_demanda_itens || []).map(i => demValores[d.id+'|'+i.codigo_pa]).filter(v => v && v.valor != null).reduce((t,v) => t + Number(v.valor), 0);
+}
+function demEstoqueOk(d){
+  return (d.freezer_demanda_itens || []).every(i => { const p = demProd(i.codigo_pa); return p && Number(p.disponivel) >= Number(i.quantidade); });
+}
+function demRenderResumo(){
+  const el = $('demResumo');
+  if (!el) return;
+  const por = { aberta:[], em_producao:[], atendida:[], cancelada:[] };
+  demLista.forEach(d => { if (por[d.status]) por[d.status].push(d); });
+  const abertas = por.aberta.concat(por.em_producao);
+  const soma = arr => arr.reduce((t,d) => t + demValorDemanda(d), 0);
+  const clientes = new Set(abertas.map(d => d.freezer_id || d.cliente)).size;
+  const urgentes = abertas.filter(d => d.urgencia === 'urgente');
+  const prontas = abertas.filter(demEstoqueOk), aguardando = abertas.filter(d => !demEstoqueOk(d));
+  const mes = new Date().toISOString().slice(0,7);
+  const geradas = por.atendida.filter(d => d.visita_id && (d.atualizado_em || '').slice(0,7) === mes);
+  const card = (num, lbl, sub, cor) => '<div class="stat"><div class="num"'+(cor?' style="color:'+cor+'"':'')+'>'+num+'</div><div class="lbl">'+lbl+(sub?'<div style="font-size:.7rem;margin-top:2px;opacity:.85">'+sub+'</div>':'')+'</div></div>';
+  const nd = n => n+' demanda'+(n===1?'':'s');
+  const linha = (nome, arr, cor) => '<tr><td><span class="flag-pill" style="background:'+cor.bg+';color:'+cor.cor+'">'+nome+'</span></td><td style="text-align:right">'+arr.length+'</td><td style="text-align:right">'+fmtMoeda(soma(arr))+'</td></tr>';
+  el.innerHTML =
+    '<div class="card" style="margin-bottom:14px">'+
+      '<h2 style="margin:0 0 8px;font-size:.95rem">📊 Visão geral das demandas'+(souBackoffice ? '' : ' <span style="font-weight:400;font-size:.78rem;color:var(--text-light)">(as suas)</span>')+'</h2>'+
+      '<div class="stat-box" style="margin-bottom:10px">'+
+        card(abertas.length, 'Demandas em aberto', por.aberta.length+' abertas · '+por.em_producao.length+' em produção')+
+        card(fmtMoeda(soma(abertas)), 'Valor em demanda', 'preço de venda das demandas em aberto', '#4A1220')+
+        card(clientes, 'Clientes aguardando', '')+
+        card(urgentes.length, 'Urgentes', fmtMoeda(soma(urgentes)), urgentes.length ? '#B43C3C' : '#2E7D32')+
+        card(prontas.length, 'Prontas para virar proposta', nd(prontas.length)+' · '+fmtMoeda(soma(prontas)), '#2E7D32')+
+        card(aguardando.length, 'Aguardando produção/estoque', fmtMoeda(soma(aguardando)), aguardando.length ? '#B8860B' : '#2E7D32')+
+        card(geradas.length, 'Propostas geradas no mês', fmtMoeda(soma(geradas)))+
+      '</div>'+
+      '<div class="table-wrap"><table><thead><tr><th>Situação</th><th style="text-align:right">Demandas</th><th style="text-align:right">Valor</th></tr></thead><tbody>'+
+        linha(DEM_STATUS.aberta.label, por.aberta, DEM_STATUS.aberta)+linha(DEM_STATUS.em_producao.label, por.em_producao, DEM_STATUS.em_producao)+
+        linha(DEM_STATUS.atendida.label, por.atendida, DEM_STATUS.atendida)+linha(DEM_STATUS.cancelada.label, por.cancelada, DEM_STATUS.cancelada)+
+      '</tbody></table></div>'+
+      '<p class="hint" style="margin:6px 0 0">Valores pelo preço de venda da tabela de cada demanda; itens sem preço cadastrado ficam fora da soma. "Prontas para virar proposta" = todos os itens têm estoque disponível agora.</p>'+
+    '</div>';
 }
 
 async function demMudarSubTab(tab){
