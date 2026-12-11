@@ -375,6 +375,7 @@ const $ = id => document.getElementById(id);
 
 let meuPerfil = null;
 let souMaster = false;
+let souDemandasApenas = false; // papel "somente Demandas": entra no módulo, mas só usa a aba Demandas
 let souBackoffice = false;
 let souRepositor = false;
 let currentTab = 'freezers';
@@ -428,6 +429,10 @@ async function verificarAcessoEIniciar(){
   souMaster = perfil.tipo === 'master';
   souBackoffice = souMaster || perfil.freezers_backoffice === true;
   souRepositor = perfil.freezers_repositor === true;
+  souDemandasApenas = perfil.freezers_demandas === true && !souBackoffice && !souRepositor;
+  if (souDemandasApenas){
+    document.querySelectorAll('.tab').forEach(t => { if (t.dataset.tab !== 'demandas') t.style.display = 'none'; });
+  }
 
   if (!souBackoffice) {
     // Repositor puro: sem tela de cadastro de freezer, só a própria operação.
@@ -445,7 +450,7 @@ async function verificarAcessoEIniciar(){
 
   $('carregandoOverlay').style.display = 'none';
   $('appRoot').style.display = 'block';
-  await mudarTab('freezers');
+  await mudarTab(souDemandasApenas ? 'demandas' : 'freezers');
 }
 
 function toggleSidebar(force){
@@ -456,6 +461,7 @@ function toggleSidebar(force){
 }
 
 async function mudarTab(tab){
+  if (souDemandasApenas && tab !== 'demandas') tab = 'demandas';
   currentTab = tab;
   toggleSidebar(false);
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
@@ -1077,17 +1083,16 @@ async function renderDemandas(){
   $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
   demItensForm = [{ codigo_pa:'', quantidade:1 }];
   demEditandoId = null; demEditOriginal = null;
-  const [prodR, listR, fzR, tabR] = await Promise.all([
+  const [prodR, listR, opR] = await Promise.all([
     sb.rpc('freezer_estoque_disponivel_painel'),
     sb.from('freezer_demandas').select('*, freezer_demanda_itens(*)').order('criado_em', { ascending:false }).limit(300),
-    sb.from('freezers').select('id, ponto_venda, rede, codigo_cliente').eq('status','ativo').order('ponto_venda'),
-    sb.from('freezer_tabelas_preco').select('id, nome, padrao').eq('ativo', true).order('nome'),
+    sb.rpc('freezer_demanda_opcoes'),
   ]);
   if (listR.error){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro ao carregar demandas: '+esc(listR.error.message)+'</div></div>'; return; }
   demProdutos = (prodR.data || []).slice().sort((a,b) => (a.produto||'').localeCompare(b.produto||'','pt-BR'));
   demLista = listR.data || [];
-  demFreezers = fzR.data || [];
-  demTabelas = tabR.data || [];
+  demFreezers = (opR.data && opR.data.freezers) || [];
+  demTabelas = (opR.data && opR.data.tabelas) || [];
   demSubTab = 'minhas';
   // preço de venda de cada item (mesma regra da proposta); se falhar, a lista aparece sem preços
   demValores = {}; demTabelaNome = {};
@@ -1259,7 +1264,7 @@ function demRenderLista(){
     const itens = (d.freezer_demanda_itens || []).slice().sort((x,y) => (x.produto_nome||'').localeCompare(y.produto_nome||'','pt-BR'));
     const b = [];
     const emAberto = d.status === 'aberta' || d.status === 'em_producao';
-    if (emAberto && (souBackoffice || souDono) ){
+    if (emAberto && !souDemandasApenas && (souBackoffice || souDono) ){
       const falta = itens.map(i => { const p = demProd(i.codigo_pa), disp = p ? Number(p.disponivel) : 0; return disp >= Number(i.quantidade) ? null : i.produto_nome+' (faltam '+demQtd(Number(i.quantidade)-disp, p && p.unidades_por_caixa, i.unidade)+')'; }).filter(Boolean);
       if (falta.length){
         b.push('<button class="btn-outline btn btn-sm" disabled style="opacity:.55;cursor:not-allowed" title="Estoque insuficiente">🧾 Transformar em proposta</button>');
