@@ -1103,7 +1103,7 @@ async function renderDemandas(){
 
   $('mainContent').innerHTML =
     '<div id="demResumo"></div>'+
-    (souBackoffice ?
+    ((souBackoffice || souDemandasApenas) ?
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
         '<button class="btn btn-sm" id="demBtnMinhas" onclick="demMudarSubTab(\'minhas\')">📝 Registrar e acompanhar</button>'+
         '<button class="btn btn-outline btn-sm" id="demBtnCons" onclick="demMudarSubTab(\'consolidado\')">🏭 Consolidado para a produção</button>'+
@@ -1138,7 +1138,7 @@ async function renderDemandas(){
             '<option value="atendida">Atendidas</option><option value="cancelada">Canceladas</option><option value="todas">Todas</option>'+
           '</select>'+
         '</div>'+
-        (souBackoffice ? '' : '<p class="hint">Mostrando só as suas demandas.</p>')+
+        ((souBackoffice || souDemandasApenas) ? '' : '<p class="hint">Mostrando só as suas demandas.</p>')+
         '<div id="demLista" style="margin-top:10px"></div>'+
       '</div>'+
     '</div>'+
@@ -1174,7 +1174,7 @@ function demRenderResumo(){
   const linha = (nome, arr, cor) => '<tr><td><span class="flag-pill" style="background:'+cor.bg+';color:'+cor.cor+'">'+nome+'</span></td><td style="text-align:right">'+arr.length+'</td><td style="text-align:right">'+fmtMoeda(soma(arr))+'</td></tr>';
   el.innerHTML =
     '<div class="card" style="margin-bottom:14px">'+
-      '<h2 style="margin:0 0 8px;font-size:.95rem">📊 Visão geral das demandas'+(souBackoffice ? '' : ' <span style="font-weight:400;font-size:.78rem;color:var(--text-light)">(as suas)</span>')+'</h2>'+
+      '<h2 style="margin:0 0 8px;font-size:.95rem">📊 Visão geral das demandas'+((souBackoffice || souDemandasApenas) ? '' : ' <span style="font-weight:400;font-size:.78rem;color:var(--text-light)">(as suas)</span>')+'</h2>'+
       '<div class="stat-box" style="margin-bottom:10px">'+
         card(abertas.length, 'Demandas em aberto', por.aberta.length+' abertas · '+por.em_producao.length+' em produção')+
         card(fmtMoeda(soma(abertas)), 'Valor em demanda', 'preço de venda das demandas em aberto', '#4A1220')+
