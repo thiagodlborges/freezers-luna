@@ -162,7 +162,7 @@
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
   <div class="tab" id="tabAging" data-tab="aging" onclick="mudarTab('aging')">⏳ Aging de Clientes</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.15-1</div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.15-2</div>
 </nav>
 
 <main id="mainContent"><div class="loading">Carregando…</div></main>
@@ -1080,6 +1080,7 @@ async function amostraCancelar(id){
 // O comercial registra o que o cliente precisa (mesmo sem estoque); a fábrica vê o consolidado e prioriza a produção.
 let demProdutos = [], demLista = [], demFreezers = [], demConsolidado = [], demRuptura = [];
 let demItensForm = [{ codigo_pa:'', quantidade:1 }], demSubTab = 'minhas', demFiltroStatus = 'abertas', demNvItens = [];
+let demVisao = 'lista';
 let demEditandoId = null, demEditOriginal = null, demTabelas = [], demValores = {}, demTabelaNome = {};
 const DEM_STATUS = {
   aberta:      { label:'Aberta', bg:'#FDF3E3', cor:'#B8860B' },
@@ -1148,10 +1149,14 @@ async function renderDemandas(){
       '<div class="card">'+
         '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
           '<h2 style="margin:0">Demandas registradas</h2>'+
-          '<select class="inp" id="demFiltro" style="max-width:230px" onchange="demFiltroStatus=this.value;demRenderLista()">'+
-            '<option value="abertas">Em aberto (abertas / em produção)</option><option value="aberta">Abertas</option><option value="em_producao">Em produção</option>'+
-            '<option value="atendida">Atendidas</option><option value="cancelada">Canceladas</option><option value="todas">Todas</option>'+
-          '</select>'+
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
+            '<input class="inp" id="demBusca" placeholder="Buscar cliente, código, cidade, produto…" style="min-width:250px" oninput="demRenderLista()">'+
+            '<select class="inp" id="demVisaoSel" style="max-width:170px" onchange="demVisao=this.value;demRenderLista()"><option value="lista">Lista de demandas</option><option value="cliente">Por cliente</option></select>'+
+            '<select class="inp" id="demFiltro" style="max-width:230px" onchange="demFiltroStatus=this.value;demRenderLista()">'+
+              '<option value="abertas">Em aberto (abertas / em produção)</option><option value="aberta">Abertas</option><option value="em_producao">Em produção</option>'+
+              '<option value="atendida">Atendidas</option><option value="cancelada">Canceladas</option><option value="todas">Todas</option>'+
+            '</select>'+
+          '</div>'+
         '</div>'+
         ((souBackoffice || souDemandasApenas) ? '' : '<p class="hint">Mostrando só as suas demandas.</p>')+
         '<div id="demLista" style="margin-top:10px"></div>'+
@@ -1159,7 +1164,7 @@ async function renderDemandas(){
     '</div>'+
     '<div id="demPainelCons" style="display:none"></div>'+
     '<div id="demPainelRup" style="display:none"></div>';
-  $('demFiltro').value = demFiltroStatus;
+  $('demFiltro').value = demFiltroStatus; $('demVisaoSel').value = demVisao;
   demRenderResumo();
   demRenderItensForm();
   demRenderLista();
@@ -1265,14 +1270,73 @@ async function demEnviar(){
   showMsg('demMsg', editando ? 'Demanda atualizada.' : 'Demanda registrada! A fábrica já consegue ver no consolidado.', 'ok');
 }
 
+// ---- identificação do cliente, busca e visão por cliente ----
+function demNorm(s){ return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
+function demFreezerDe(d){ return d.freezer_id ? demFreezers.find(f => f.id === d.freezer_id) : null; }
+function demClienteHtml(d){
+  const f = demFreezerDe(d);
+  const cod = f && f.codigo_cliente ? '['+esc(f.codigo_cliente)+'] ' : '';
+  const rede = f && f.rede ? ' <span style="font-weight:400;font-size:.78rem;color:var(--text-light)">('+esc(f.rede)+')</span>' : '';
+  const det = f ? [f.codigo ? 'Freezer '+f.codigo : '', f.cidade].filter(Boolean).join(' · ') : '';
+  return '<strong>'+cod+esc(d.cliente)+'</strong>'+rede+(det ? '<div style="font-size:.74rem;color:var(--text-light)">'+esc(det)+'</div>' : '');
+}
+function demTextoBusca(d){
+  const f = demFreezerDe(d) || {};
+  return demNorm([d.cliente, f.codigo_cliente, f.codigo, f.cidade, f.rede, d.solicitante_nome, d.observacao, (DEM_STATUS[d.status]||{}).label, d.urgencia === 'urgente' ? 'urgente' : '',
+    (d.freezer_demanda_itens||[]).map(i => i.produto_nome).join(' '), demDataBR(d.data_necessaria)].join(' '));
+}
+function demBateBusca(d, tokens){ if (!tokens.length) return true; const t = demTextoBusca(d); return tokens.every(x => t.includes(x)); }
+function demRenderPorCliente(lista){
+  const grupos = {};
+  lista.forEach(d => { const key = d.freezer_id || ('t:'+demNorm(d.cliente)); (grupos[key] = grupos[key] || { d0:d, demandas:[] }).demandas.push(d); });
+  const dias = ts => Math.floor((Date.now() - new Date(ts).getTime()) / 86400000);
+  const arr = Object.values(grupos).map(g => {
+    g.valor = g.demandas.reduce((t,d) => t + demValorDemanda(d), 0);
+    g.abertas = g.demandas.filter(d => d.status === 'aberta' || d.status === 'em_producao');
+    g.urgentes = g.abertas.filter(d => d.urgencia === 'urgente').length;
+    g.prontas = g.abertas.filter(demEstoqueOk).length;
+    g.antiga = g.abertas.length ? Math.max.apply(null, g.abertas.map(d => dias(d.criado_em))) : 0;
+    return g;
+  }).sort((a,b) => (b.valor - a.valor) || demNorm(a.d0.cliente).localeCompare(demNorm(b.d0.cliente)));
+  demClientesVista = arr;
+  return arr.map((g, idx) => {
+    const itens = g.demandas.slice().sort((a,b) => (b.criado_em||'').localeCompare(a.criado_em||'')).map(d => {
+      const st = DEM_STATUS[d.status] || { label:d.status, bg:'#EEE', cor:'#555' };
+      return '<tr><td>'+demDataBR(d.criado_em)+'</td><td><span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+esc(st.label)+'</span>'+(d.urgencia==='urgente'?' 🔥':'')+'</td>'+
+        '<td style="font-size:.8rem">'+(d.freezer_demanda_itens||[]).map(i => esc(i.produto_nome)+': '+esc(demQtd(i.quantidade, (demProd(i.codigo_pa)||{}).unidades_por_caixa, i.unidade))).join('<br>')+'</td>'+
+        '<td style="text-align:right">'+fmtMoeda(demValorDemanda(d))+'</td></tr>';
+    }).join('');
+    return '<details style="border:1px solid var(--creme-dark);border-radius:8px;margin-bottom:8px;padding:8px 12px">'+
+      '<summary style="cursor:pointer;display:flex;gap:16px;flex-wrap:wrap;align-items:center"><span style="min-width:260px">'+demClienteHtml(g.d0)+'</span>'+
+        '<span style="font-size:.8rem"><strong>'+g.demandas.length+'</strong> demanda'+(g.demandas.length===1?'':'s')+'</span>'+
+        '<span style="font-size:.8rem">Valor <strong>'+fmtMoeda(g.valor)+'</strong></span>'+
+        (g.urgentes ? '<span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 '+g.urgentes+' urgente'+(g.urgentes===1?'':'s')+'</span>' : '')+
+        (g.prontas ? '<span class="flag-pill" style="background:#E8F3EA;color:#2E7D32">✅ '+g.prontas+' pronta'+(g.prontas===1?'':'s')+' p/ proposta</span>' : '')+
+        (g.abertas.length ? '<span style="font-size:.78rem;color:'+(g.antiga>14?'#B8860B':'var(--text-light)')+'">mais antiga em aberto: há '+g.antiga+' dia'+(g.antiga===1?'':'s')+'</span>' : '')+'</summary>'+
+      '<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Registrada</th><th>Situação</th><th>Itens</th><th style="text-align:right">Valor</th></tr></thead><tbody>'+itens+'</tbody></table></div>'+
+      '<div style="margin-top:6px"><button class="btn-outline btn btn-sm" onclick="demAbrirCliente('+idx+')">Abrir as demandas deste cliente na lista</button></div></details>';
+  }).join('');
+}
+let demClientesVista = [];
+function demAbrirCliente(idx){
+  const g = demClientesVista[idx]; if (!g) return;
+  const f = demFreezerDe(g.d0);
+  demVisao = 'lista'; $('demVisaoSel').value = 'lista';
+  $('demBusca').value = f && f.codigo_cliente ? f.codigo_cliente : g.d0.cliente;
+  demRenderLista();
+}
+
 function demRenderLista(){
   const f = demFiltroStatus;
   const ordem = { aberta:0, em_producao:1, atendida:2, cancelada:3 };
+  const tokens = demNorm((($('demBusca')||{}).value) || '').split(/\s+/).filter(Boolean);
   const lista = demLista
     .filter(d => f === 'todas' ? true : f === 'abertas' ? (d.status === 'aberta' || d.status === 'em_producao') : d.status === f)
+    .filter(d => demBateBusca(d, tokens))
     .sort((a,b) => (ordem[a.status]-ordem[b.status]) || ((b.urgencia==='urgente')-(a.urgencia==='urgente')) || (b.criado_em||'').localeCompare(a.criado_em||''));
   const el = $('demLista');
-  if (!lista.length){ el.innerHTML = '<div class="empty">Nenhuma demanda neste filtro.</div>'; return; }
+  if (!lista.length){ el.innerHTML = '<div class="empty">'+(tokens.length ? 'Nenhuma demanda encontrada para essa busca.' : 'Nenhuma demanda neste filtro.')+'</div>'; return; }
+  if (demVisao === 'cliente'){ el.innerHTML = demRenderPorCliente(lista); return; }
   el.innerHTML = lista.map(d => {
     const st = DEM_STATUS[d.status] || { label:d.status, bg:'#EEE', cor:'#555' };
     const souDono = meuPerfil && d.solicitante_id === meuPerfil.id;
@@ -1302,7 +1366,7 @@ function demRenderLista(){
     }
     return '<div class="card" style="margin:0 0 10px;border-left:4px solid '+st.cor+'">'+
       '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">'+
-        '<div><strong>'+esc(d.cliente)+'</strong>'+(d.urgencia==='urgente'?' <span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 Urgente</span>':'')+
+        '<div>'+demClienteHtml(d)+(d.urgencia==='urgente'?' <span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 Urgente</span>':'')+
           '<div class="hint" style="margin:2px 0 0">Por '+esc(d.solicitante_nome)+' em '+demDataBR(d.criado_em)+' · Precisa até: <strong>'+demDataBR(d.data_necessaria)+'</strong>'+(d.origem==='nova_visita'?' · gerada na Nova Visita':'')+
             (demTabelaNome[d.id] ? ' · Tabela: <strong>'+esc(demTabelaNome[d.id])+'</strong>'+(d.tabela_preco_id?'':' (automática)') : '')+'</div></div>'+
         '<span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+esc(st.label)+'</span>'+
@@ -1383,7 +1447,7 @@ async function demCarregarConsolidado(){
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
         '<h2 style="margin:0">🏭 O que produzir</h2>'+
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
-          '<input class="inp" id="demConsBusca" placeholder="Buscar produto…" style="min-width:190px" oninput="demRenderConsolidado()">'+
+          '<input class="inp" id="demConsBusca" placeholder="Buscar produto ou cliente…" style="min-width:210px" oninput="demRenderConsolidado()">'+
           '<label style="font-size:.82rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="demConsSoFalta" onchange="demRenderConsolidado()"> Só o que falta produzir</label>'+
           '<button class="btn-outline btn btn-sm" onclick="demCarregarConsolidado()">🔄 Atualizar</button>'+
           '<button class="btn-outline btn btn-sm" onclick="demExportarConsolidado()" title="Planilha para a fábrica">📥 Excel</button>'+
@@ -1421,8 +1485,13 @@ function demRenderConsolidado(){
 }
 
 function demConsolidadoFiltrado(){
-  const busca = (($('demConsBusca')||{}).value || '').trim().toLowerCase(), soFalta = !!($('demConsSoFalta')||{}).checked;
-  return demConsolidado.filter(r => (!soFalta || Number(r.falta) > 0) && (!busca || (r.produto||'').toLowerCase().includes(busca)));
+  const tokens = demNorm((($('demConsBusca')||{}).value) || '').split(/\s+/).filter(Boolean), soFalta = !!($('demConsSoFalta')||{}).checked;
+  return demConsolidado.filter(r => {
+    if (soFalta && !(Number(r.falta) > 0)) return false;
+    if (!tokens.length) return true;
+    const t = demNorm((r.produto||'')+' '+(r.grupo||'')+' '+(r.detalhes||[]).map(x => x.cliente).join(' '));
+    return tokens.every(x => t.includes(x));
+  });
 }
 function demFiltroTexto(){
   const busca = (($('demConsBusca')||{}).value || '').trim(), soFalta = !!($('demConsSoFalta')||{}).checked;
@@ -1601,7 +1670,7 @@ async function renderReservas(){
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
         '<h2 style="margin:0">🔒 Reservas de estoque</h2>'+
         '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">'+
-          '<input class="inp" id="resBusca" placeholder="Buscar produto ou cliente…" style="min-width:210px" oninput="resRenderLista()">'+
+          '<input class="inp" id="resBusca" placeholder="Buscar produto, cliente…" style="min-width:210px" oninput="resRenderLista()">'+
           '<label style="font-size:.8rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="resSoDemanda" onchange="resRenderLista()"> Só com demanda aguardando</label>'+
           '<label style="font-size:.8rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="resSoAntigas" onchange="resRenderLista()"> Só reservas com +14 dias</label>'+
           '<label style="font-size:.8rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="resSoExcesso" onchange="resRenderLista()"> Só reservado acima do estoque</label>'+
@@ -1645,17 +1714,18 @@ function resRenderStats(){
     '<div class="stat"><div class="num">'+resDemandas.length+'</div><div class="lbl">Demandas aguardando</div></div>';
 }
 function resRenderLista(){
-  const busca = (($('resBusca')||{}).value || '').trim().toLowerCase();
+  const tokens = demNorm((($('resBusca')||{}).value) || '').split(/\s+/).filter(Boolean), busca = tokens.length > 0;
+  const resBate = (g, l) => { const t = demNorm([g.produto, l.cliente, l.rede, l.responsavel, l.status_venda, l.entrega_status].join(' ')); return tokens.every(x => t.includes(x)); };
   const soDem = !!($('resSoDemanda')||{}).checked, soAnt = !!($('resSoAntigas')||{}).checked, soEx = !!($('resSoExcesso')||{}).checked;
   const grupos = resPorProduto().filter(g =>
     (!soDem || g.demandas.length) && (!soAnt || g.antigas) && (!soEx || g.excesso > 0) &&
-    (!busca || g.produto.toLowerCase().includes(busca) || g.linhas.some(l => (l.cliente||'').toLowerCase().includes(busca))));
+    (!busca || g.linhas.some(l => resBate(g, l))));
   const el = $('resLista');
   if (!grupos.length){ el.innerHTML = '<div class="empty">Nenhum produto com reserva neste filtro.</div>'; return; }
   const fmtL = (g, l) => l.tipo === 'amostra' ? fmtDem(l.item_quantidade)+' '+esc(l.item_unidade||'') : fmtDem(l.item_quantidade)+' '+esc(l.item_unidade||'')+(l.item_unidade==='caixa' && g.upc ? ' <span style="color:var(--text-light)">('+fmtDem(l.quantidade_pa)+' un)</span>' : '');
   el.innerHTML = grupos.map(g => {
     const alerta = g.excesso > 0 ? '<span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">⚠ reservado '+esc(demQtd(g.excesso, g.upc, g.unidade))+' acima do estoque</span>' : '';
-    const linhas = g.linhas.slice().sort((a,b) => (a.criado_em||'').localeCompare(b.criado_em||'')).map(l => {
+    const linhas = (busca ? g.linhas.filter(l => resBate(g, l)) : g.linhas).slice().sort((a,b) => (a.criado_em||'').localeCompare(b.criado_em||'')).map(l => {
       const dias = resDiasDesde(l.criado_em);
       const acoes = l.tipo === 'amostra' ? '<span class="hint" style="margin:0">'+esc(l.motivo_bloqueio||'')+'</span>'
         : l.editavel ? '<button class="btn-outline btn btn-sm" onclick="resAbrir(\'liberar\',\''+l.reserva_id+'\')">Liberar</button> '+
@@ -1669,7 +1739,7 @@ function resRenderLista(){
     }).join('');
     const dem = g.demandas.length ? '<div style="margin:10px 0 4px;font-weight:600;font-size:.82rem">⏳ Demandas aguardando este produto ('+g.demandas.length+')</div>'+
       '<ul style="margin:0 0 6px 18px;font-size:.8rem">'+g.demandas.map(x => '<li>'+esc(x.d.cliente)+' — '+esc(demQtd(x.qtd, g.upc, g.unidade))+(x.d.urgencia==='urgente'?' · 🔥 urgente':'')+(x.d.data_necessaria?' · até '+demDataBR(x.d.data_necessaria):'')+(x.d.freezer_id?'':' · <em>sem freezer vinculado</em>')+'</li>').join('')+'</ul>' : '';
-    return '<details style="border:1px solid var(--creme-dark);border-radius:8px;margin-bottom:8px;padding:8px 12px"'+(g.excesso>0?' open':'')+'>'+
+    return '<details style="border:1px solid var(--creme-dark);border-radius:8px;margin-bottom:8px;padding:8px 12px"'+((g.excesso>0 || busca)?' open':'')+'>'+
       '<summary style="cursor:pointer;display:flex;gap:14px;flex-wrap:wrap;align-items:center"><strong style="min-width:220px">'+esc(g.produto)+'</strong>'+
         '<span style="font-size:.8rem">Estoque <strong>'+esc(demQtd(g.estoque, g.upc, g.unidade))+'</strong></span>'+
         '<span style="font-size:.8rem">Reservado <strong>'+esc(demQtd(g.reservado, g.upc, g.unidade))+'</strong></span>'+
