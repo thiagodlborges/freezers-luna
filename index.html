@@ -169,7 +169,7 @@
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
   </div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-6</div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-7</div>
 </nav>
 
 <main><div id="subNav"></div><div id="mainContent"><div class="loading">Carregando…</div></div></main>
@@ -1185,7 +1185,12 @@ async function renderDashboard(){
   await Promise.all([renderPainel('dashResultado'), renderAging('dashAging')]);
   const k = (num, lbl, cor, dica) => '<div class="stat"'+(dica?' title="'+esc(dica)+'"':'')+'><div class="num"'+(cor?' style="color:'+cor+'"':'')+'>'+num+'</div><div class="lbl">'+lbl+'</div></div>';
   const d = dashStats, ml = d.mesLabel || '';
-  $('dashKpis').innerHTML =
+  // Pedidos de venda ainda não atendidos (não entregues): pedido de venda + venda confirmada (na Logística)
+  let pedAbertos = null;
+  try { await pedCarregar(); pedAbertos = pedLista.filter(x => x.estagio === 'pedido' || x.estagio === 'confirmada'); } catch (e) { pedAbertos = null; }
+  const pedKpi = pedAbertos === null ? '' :
+    '<div class="stat" style="cursor:pointer" onclick="mudarTab(\'pedidos\')" title="Pedidos de venda e vendas confirmadas que ainda não foram entregues. Clique para abrir."><div class="num" style="color:'+(pedAbertos.length?'#B8860B':'#2E7D32')+'">'+pedAbertos.length+' · '+fmtMoeda(pedAbertos.reduce((t,x) => t + (Number(x.valor)||0), 0))+'</div><div class="lbl">Pedidos de venda não atendidos ('+pedAbertos.filter(x => x.estagio==='pedido').length+' a confirmar, '+pedAbertos.filter(x => x.estagio==='confirmada').length+' na Logística)</div></div>';
+  $('dashKpis').innerHTML = pedKpi +
     k(fmtMoeda(d.efetivada||0), 'Vendas efetivadas ('+ml+')', '#6B1E2E', 'Valor das vendas efetivadas no mês')+
     k(fmtMoeda(d.proposta||0), 'Em proposta ('+ml+')', '#B8860B', 'Valor ainda não efetivado: intenção de compra, não é receita')+
     k(d.pendentes||0, 'Propostas não efetivadas', (d.pendentes?'#B8860B':'#2E7D32'))+
