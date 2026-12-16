@@ -157,13 +157,12 @@
   <div class="tab" id="tabAmostras" data-tab="amostras" onclick="mudarTab('amostras')">🎁 Amostras</div>
   <div class="tab" id="tabHistorico" data-tab="historico" onclick="mudarTab('historico')">📋 Histórico</div>
   <div class="tab" id="tabRentabilidade" data-tab="rentabilidade" onclick="mudarTab('rentabilidade')">📊 Reposição</div>
-  <div class="tab" id="tabPainel" data-tab="painel" onclick="mudarTab('painel')">📈 Painel</div>
+  <div class="tab" id="tabPainel" data-tab="dashboard" onclick="mudarTab('dashboard')">📊 Dashboard</div>
   <div class="tab" id="tabVendasDia" data-tab="vendasdia" onclick="mudarTab('vendasdia')">🧾 Vendas do Dia</div>
   <div class="tab" id="tabRotas" data-tab="rotas" onclick="mudarTab('rotas')">🗺️ Rotas</div>
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
-  <div class="tab" id="tabAging" data-tab="aging" onclick="mudarTab('aging')">⏳ Aging de Clientes</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-3</div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-4</div>
 </nav>
 
 <main id="mainContent"><div class="loading">Carregando…</div></main>
@@ -511,7 +510,6 @@ async function verificarAcessoEIniciar(){
     if (!souRepositor) {
       $('tabPainel').style.display = 'none';
       $('tabVendasDia').style.display = 'none';
-      $('tabAging').style.display = 'none';
       $('tabLojaFab').style.display = 'none'; // sem nenhum dos dois papéis, sem acesso
     }
     // souRepositor puro mantém acesso a "Loja de Fábrica" — só pra registrar contagem/abastecimento.
@@ -531,6 +529,7 @@ function toggleSidebar(force){
 }
 
 async function mudarTab(tab){
+  if (tab === 'painel' || tab === 'aging') tab = 'dashboard';
   if (souDemandasApenas && tab !== 'demandas' && tab !== 'pedidos') tab = 'pedidos';
   currentTab = tab;
   toggleSidebar(false);
@@ -540,11 +539,10 @@ async function mudarTab(tab){
   else if (tab === 'visita') await renderNovaVisita();
   else if (tab === 'historico') await renderHistorico();
   else if (tab === 'rentabilidade') await renderRentabilidade();
-  else if (tab === 'painel') await renderPainel();
+  else if (tab === 'dashboard') await renderDashboard();
   else if (tab === 'vendasdia') await renderVendasDia();
   else if (tab === 'rotas') await renderRotas();
   else if (tab === 'frequencia') await renderFrequencia();
-  else if (tab === 'aging') await renderAging();
   else if (tab === 'lojafab') await renderLojaFab();
   else if (tab === 'amostras') await renderAmostras();
   else if (tab === 'demandas') await renderDemandas();
@@ -1141,6 +1139,53 @@ function irParaVisita(freezerId){
   mudarTab('visita').then(() => { $('nvFreezer').value = freezerId; });
 }
 
+
+
+// ===================== DASHBOARD (Painel + Aging num só lugar) =====================
+let dashSubTab = 'resultado';
+async function renderDashboard(){
+  const hojeStr = new Date().toISOString().slice(0,10);
+  if (!painelMesAtual) painelMesAtual = hojeStr.slice(0,7)+'-01';
+  $('mainContent').innerHTML =
+    '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">'+
+      '<h2 style="margin:0">📊 Dashboard</h2>'+
+      '<label style="font-weight:600;font-size:.85rem;margin-left:8px">Mês</label>'+
+      '<input class="inp" type="month" id="painelMesInput" value="'+painelMesAtual.slice(0,7)+'" style="max-width:150px" onchange="painelMudarMes()">'+
+      '<span class="hint" style="margin:0">O mês vale para resultado, visitas e meta. Clientes e aging são sempre a posição de hoje.</span>'+
+    '</div>'+
+    '<div id="dashKpis" class="stat-box"><div class="loading">Carregando…</div></div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0">'+
+      [['resultado','📈 Resultado do mês'],['clientes','👥 Clientes e aging'],['rentab','💰 Rentabilidade por freezer'],['estoque','📦 Estoque']].map(([k,l]) =>
+        '<button class="btn btn-sm" id="dashBtn_'+k+'" onclick="dashMudarSub(\''+k+'\')">'+l+'</button>').join('')+
+    '</div>'+
+    '<div id="dashResultado"></div>'+
+    '<div id="dashAging" style="display:none"></div>'+
+    '<div id="painelEstoque" style="display:none"></div>';
+  dashStats = {};
+  await Promise.all([renderPainel('dashResultado'), renderAging('dashAging')]);
+  const k = (num, lbl, cor, dica) => '<div class="stat"'+(dica?' title="'+esc(dica)+'"':'')+'><div class="num"'+(cor?' style="color:'+cor+'"':'')+'>'+num+'</div><div class="lbl">'+lbl+'</div></div>';
+  const d = dashStats, ml = d.mesLabel || '';
+  $('dashKpis').innerHTML =
+    k(fmtMoeda(d.efetivada||0), 'Vendas efetivadas ('+ml+')', '#6B1E2E', 'Valor das vendas efetivadas no mês')+
+    k(fmtMoeda(d.proposta||0), 'Em proposta ('+ml+')', '#B8860B', 'Valor ainda não efetivado: intenção de compra, não é receita')+
+    k(d.pendentes||0, 'Propostas não efetivadas', (d.pendentes?'#B8860B':'#2E7D32'))+
+    k(d.visitas||0, 'Visitas ('+ml+')')+
+    k(d.ativos||0, 'Clientes ativos')+
+    k(d.comCompra||0, 'Já compraram', '#2E7D32')+
+    k(d.criticos||0, 'Críticos (91+ dias sem comprar ou nunca)', (d.criticos?'#B43C3C':'#2E7D32'))+
+    k(fmtMoeda(d.ticket||0), 'Ticket médio', null, 'Receita líquida ÷ número de compras (efetivadas e Loja de Fábrica)')+
+    k(d.risco||0, 'Freezers com risco de falha', (d.risco?'#B43C3C':'#2E7D32'));
+  dashMudarSub(dashSubTab);
+}
+async function dashMudarSub(tab){
+  dashSubTab = tab;
+  $('dashResultado').style.display = tab === 'resultado' ? '' : 'none';
+  $('dashAging').style.display = (tab === 'clientes' || tab === 'rentab') ? '' : 'none';
+  $('painelEstoque').style.display = tab === 'estoque' ? '' : 'none';
+  ['resultado','clientes','rentab','estoque'].forEach(k => { const b = $('dashBtn_'+k); if (b) b.classList.toggle('btn-outline', k !== tab); });
+  if (tab === 'clientes' || tab === 'rentab') agMudarSubTab(tab === 'rentab' ? 'rentabilidade' : 'clientes');
+  if (tab === 'estoque') await painelCarregarEstoque();
+}
 
 // ===================== PEDIDOS (quadro único: fila de produção, propostas e vendas) =====================
 // Pedido NÃO reserva nem bloqueia estoque. A baixa só acontece quando a Logística confirma o envio.
@@ -2955,8 +3000,10 @@ function mesLabelPtBr(dataYYYYMM01){
   return MES_NOMES[Number(mes)-1]+'/'+ano;
 }
 
-async function renderPainel(){
-  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
+let dashStats = {};
+async function renderPainel(alvoId){
+  const alvo = $(alvoId || 'mainContent');
+  alvo.innerHTML = '<div class="loading">Carregando…</div>';
   const hojeStr = new Date().toISOString().slice(0,10);
   if (!painelMesAtual) painelMesAtual = hojeStr.slice(0,7)+'-01';
   const [anoSel, mesSel] = painelMesAtual.split('-').map(Number);
@@ -2976,7 +3023,7 @@ async function renderPainel(){
     sb.from('freezer_visitas').select('id', { count: 'exact', head: true }).eq('pedido_tirado', true).or('status_venda.is.null,status_venda.neq.efetivada'),
   ]);
 
-  if (serieR.error){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro: '+esc(serieR.error.message)+'</div></div>'; return; }
+  if (serieR.error){ alvo.innerHTML = '<div class="card"><div class="empty">Erro: '+esc(serieR.error.message)+'</div></div>'; return; }
 
   const serie = serieR.data || [];
   const ranking = (rankingR.data || []).slice(0, 10);
@@ -2997,26 +3044,11 @@ async function renderPainel(){
     '</select>';
   }
 
-  painelSubTab = 'geral';
-  $('mainContent').innerHTML =
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
-      '<button class="btn btn-sm" id="painelBtnGeral" onclick="painelMudarSubTab(\'geral\')">📈 Visão geral</button>'+
-      '<button class="btn btn-outline btn-sm" id="painelBtnEstoque" onclick="painelMudarSubTab(\'estoque\')">📦 Estoque disponível</button>'+
-    '</div>'+
+  dashStats.visitas = totalVisitasMes; dashStats.proposta = totalPropostaMes; dashStats.efetivada = totalEfetivadaMes;
+  dashStats.pendentes = propostasPendentes; dashStats.risco = risco.length; dashStats.mesLabel = mesLabel;
+  alvo.innerHTML =
     '<div id="painelGeral">'+
-    '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">'+
-      '<label style="font-weight:600;font-size:.85rem">Mês</label>'+
-      '<input class="inp" type="month" id="painelMesInput" value="'+primeiroDiaMes.slice(0,7)+'" style="max-width:150px" onchange="painelMudarMes()">'+
-      (!souBackoffice ? '<span class="hint" style="margin:0">Mostrando só os números da sua carteira de freezers.</span>' : '')+
-    '</div>'+
-    '<div class="stat-box">'+
-      '<div class="stat"><div class="num">'+totalVisitasMes+'</div><div class="lbl">Visitas em '+mesLabel+'</div></div>'+
-      '<div class="stat"><div class="num" style="color:#D9B96A">'+fmtMoeda(totalPropostaMes)+'</div><div class="lbl">Proposta ('+mesLabel+')</div></div>'+
-      '<div class="stat"><div class="num" style="color:#6B1E2E">'+fmtMoeda(totalEfetivadaMes)+'</div><div class="lbl">Efetivada ('+mesLabel+')</div></div>'+
-      '<div class="stat"><div class="num" style="color:#4A1220">'+fmtMoeda(totalPropostaMes + totalEfetivadaMes)+'</div><div class="lbl">Total Proposta + Efetivada ('+mesLabel+')</div></div>'+
-      '<div class="stat"><div class="num" style="color:'+(propostasPendentes?'#B8860B':'#2E7D32')+'">'+propostasPendentes+'</div><div class="lbl">Propostas não efetivadas</div></div>'+
-      '<div class="stat"><div class="num" style="color:'+(risco.length?'#B43C3C':'#2E7D32')+'">'+risco.length+'</div><div class="lbl">Freezers com risco de falha</div></div>'+
-    '</div>'+
+    (!souBackoffice ? '<p class="hint">Mostrando só os números da sua carteira de freezers.</p>' : '')+
     '<div class="card">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
         '<h2 style="margin:0;font-size:.95rem">🎯 Meta do Mês</h2>'+
@@ -3039,20 +3071,10 @@ async function renderPainel(){
     '<div class="card"><h2>Freezers com risco de falha</h2><div class="table-wrap"><table><thead><tr><th>Freezer</th><th>Rede</th><th>Última visita</th><th>Sinalização</th></tr></thead><tbody>'+
       (risco.length ? risco.map(f => '<tr><td>'+esc(f.ponto_venda)+'</td><td>'+esc(f.rede||'—')+'</td><td>'+fmtData(f.data_visita)+'</td><td>'+(f.risco_falha_geral?'<span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🚨 Risco geral</span> ':'')+(f.falha_led?'<span class="flag-pill" style="background:#FDF3E3;color:#B8860B">⚠️ LED</span>':'')+'</td></tr>').join('') : '<tr><td colspan="4">Nenhum freezer com risco sinalizado. 🎉</td></tr>')+
     '</tbody></table></div></div>'+
-    '</div>'+
-    '<div id="painelEstoque" style="display:none"></div>';
+    '</div>';
 
   desenharGraficosPainel(serie, ranking);
   await carregarMetaPainel();
-}
-
-async function painelMudarSubTab(tab){
-  painelSubTab = tab;
-  $('painelGeral').style.display = tab === 'geral' ? '' : 'none';
-  $('painelEstoque').style.display = tab === 'estoque' ? '' : 'none';
-  $('painelBtnGeral').classList.toggle('btn-outline', tab !== 'geral');
-  $('painelBtnEstoque').classList.toggle('btn-outline', tab !== 'estoque');
-  if (tab === 'estoque') await painelCarregarEstoque();
 }
 
 // Disponível = estoque atual menos tudo o que já está reservado em propostas (efetivadas ou não). Vem pronto do banco.
@@ -3164,7 +3186,7 @@ function painelMudarMes(){
   const valor = $('painelMesInput').value; // 'YYYY-MM'
   if (!valor) return;
   painelMesAtual = valor+'-01';
-  renderPainel(); // recarrega tudo (cards, gráficos, ranking e meta) pro mês escolhido
+  renderDashboard(); // recarrega tudo (cards, gráficos, ranking e meta) pro mês escolhido
 }
 
 async function salvarMetaPainel(){
@@ -4285,13 +4307,14 @@ function agFaixaDe(c){
   return AG_FAIXAS.find(x => x.min != null && c.dias >= x.min && c.dias <= x.max);
 }
 
-async function renderAging(){
-  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
+async function renderAging(alvoId){
+  const alvo = $(alvoId || 'mainContent');
+  alvo.innerHTML = '<div class="loading">Carregando…</div>';
   agFaixaFiltro = '';
   agClasseFiltro = '';
   agSubTab = 'clientes';
   try { await agCarregarDados(); }
-  catch (err){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro ao carregar aging: '+esc(err.message||String(err))+'</div></div>'; return; }
+  catch (err){ alvo.innerHTML = '<div class="card"><div class="empty">Erro ao carregar aging: '+esc(err.message||String(err))+'</div></div>'; return; }
 
   const { clientes, hoje } = agDados;
   const ativos = clientes.filter(c => c.f.status === 'ativo');
@@ -4305,18 +4328,8 @@ async function renderAging(){
   const dispo = AG_JANELAS.map((n, i) => comCompra.filter(c => c.medias[i].disponivel).length);
   const avisos = AG_JANELAS.map((n, i) => '<li>Média de '+n+' meses: disponível para <strong>'+dispo[i]+' de '+comCompra.length+'</strong> freezers com compra</li>').join('');
 
-  $('mainContent').innerHTML =
-    '<div class="stat-box">'+
-      '<div class="stat"><div class="num">'+ativos.length+'</div><div class="lbl">Clientes ativos</div></div>'+
-      '<div class="stat"><div class="num" style="color:#2E7D32">'+comCompra.length+'</div><div class="lbl">Já compraram</div></div>'+
-      '<div class="stat"><div class="num" style="color:'+(criticos?'#B43C3C':'#2E7D32')+'">'+criticos+'</div><div class="lbl">Críticos (91+ dias ou nunca)</div></div>'+
-      '<div class="stat"><div class="num">'+fmtMoeda(ticketGeral)+'</div><div class="lbl">Ticket médio geral</div></div>'+
-      '<div class="stat"><div class="num">'+Math.round(mediaDias)+'</div><div class="lbl">Média de dias desde a última compra</div></div>'+
-    '</div>'+
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
-      '<button class="btn btn-sm" id="agBtnClientes" onclick="agMudarSubTab(\'clientes\')">👥 Clientes</button>'+
-      '<button class="btn btn-outline btn-sm" id="agBtnRentab" onclick="agMudarSubTab(\'rentabilidade\')">💰 Rentabilidade por freezer</button>'+
-    '</div>'+
+  dashStats.ativos = ativos.length; dashStats.comCompra = comCompra.length; dashStats.criticos = criticos; dashStats.ticket = ticketGeral;
+  alvo.innerHTML =
     '<div id="agPainelClientes">'+
     '<div class="card">'+
       '<h2 style="font-size:.95rem">Aging — clientes ativos por tempo desde a última compra</h2>'+
@@ -4396,8 +4409,6 @@ function agMudarSubTab(tab){
   agSubTab = tab;
   $('agPainelClientes').style.display = tab === 'clientes' ? '' : 'none';
   $('agPainelRentab').style.display = tab === 'rentabilidade' ? '' : 'none';
-  $('agBtnClientes').classList.toggle('btn-outline', tab !== 'clientes');
-  $('agBtnRentab').classList.toggle('btn-outline', tab !== 'rentabilidade');
 }
 
 // Plugin: escreve o valor absoluto acima de cada barra (aparece nas capturas de tela)
