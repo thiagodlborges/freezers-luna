@@ -157,13 +157,12 @@
   <div class="tab" id="tabAmostras" data-tab="amostras" onclick="mudarTab('amostras')">🎁 Amostras</div>
   <div class="tab" id="tabHistorico" data-tab="historico" onclick="mudarTab('historico')">📋 Histórico</div>
   <div class="tab" id="tabRentabilidade" data-tab="rentabilidade" onclick="mudarTab('rentabilidade')">📊 Reposição</div>
-  <div class="tab" id="tabPainel" data-tab="painel" onclick="mudarTab('painel')">📈 Painel</div>
+  <div class="tab" id="tabPainel" data-tab="dashboard" onclick="mudarTab('dashboard')">📊 Dashboard</div>
   <div class="tab" id="tabVendasDia" data-tab="vendasdia" onclick="mudarTab('vendasdia')">🧾 Vendas do Dia</div>
   <div class="tab" id="tabRotas" data-tab="rotas" onclick="mudarTab('rotas')">🗺️ Rotas</div>
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
-  <div class="tab" id="tabAging" data-tab="aging" onclick="mudarTab('aging')">⏳ Aging de Clientes</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-3</div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-5</div>
 </nav>
 
 <main id="mainContent"><div class="loading">Carregando…</div></main>
@@ -176,7 +175,7 @@
 
 <div class="modal-overlay" id="modalPedFila">
   <div class="modal" style="max-width:820px">
-    <h3 id="demFormTitulo">📋 Novo pedido para a fila de produção</h3>
+    <h3 id="demFormTitulo">📋 Novo pedido de venda</h3>
     <p class="hint" style="margin-top:0">Registre o que o cliente precisa, <strong>mesmo que não haja estoque</strong>. O pedido não bloqueia estoque; a fábrica usa a fila para decidir o que produzir.</p>
     <div class="row" style="gap:12px">
       <div class="field" style="flex:2;min-width:240px"><label>Cliente ou freezer</label><input class="inp" id="demCliente" list="demFreezersList" placeholder="Digite para buscar um cliente ou escreva o nome"></div>
@@ -511,7 +510,6 @@ async function verificarAcessoEIniciar(){
     if (!souRepositor) {
       $('tabPainel').style.display = 'none';
       $('tabVendasDia').style.display = 'none';
-      $('tabAging').style.display = 'none';
       $('tabLojaFab').style.display = 'none'; // sem nenhum dos dois papéis, sem acesso
     }
     // souRepositor puro mantém acesso a "Loja de Fábrica" — só pra registrar contagem/abastecimento.
@@ -531,6 +529,7 @@ function toggleSidebar(force){
 }
 
 async function mudarTab(tab){
+  if (tab === 'painel' || tab === 'aging') tab = 'dashboard';
   if (souDemandasApenas && tab !== 'demandas' && tab !== 'pedidos') tab = 'pedidos';
   currentTab = tab;
   toggleSidebar(false);
@@ -540,11 +539,10 @@ async function mudarTab(tab){
   else if (tab === 'visita') await renderNovaVisita();
   else if (tab === 'historico') await renderHistorico();
   else if (tab === 'rentabilidade') await renderRentabilidade();
-  else if (tab === 'painel') await renderPainel();
+  else if (tab === 'dashboard') await renderDashboard();
   else if (tab === 'vendasdia') await renderVendasDia();
   else if (tab === 'rotas') await renderRotas();
   else if (tab === 'frequencia') await renderFrequencia();
-  else if (tab === 'aging') await renderAging();
   else if (tab === 'lojafab') await renderLojaFab();
   else if (tab === 'amostras') await renderAmostras();
   else if (tab === 'demandas') await renderDemandas();
@@ -637,7 +635,7 @@ function renderFreezersLista(){
       return '<div style="border-top:1px solid var(--border,#eee);padding:8px 0;display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap">'+
         '<div style="min-width:220px;flex:1">'+
           '<div style="font-weight:600;font-size:.86rem">'+esc(f.ponto_venda)+(f.numero_loja?' · loja '+esc(f.numero_loja):'')+(f.rede?' <span style="font-weight:400;font-size:.75rem;color:var(--text-light)">— '+esc(f.rede)+'</span>':'')+'</div>'+
-          '<div class="fdet">'+esc(f.endereco||'sem endereço')+' · '+esc(f.cidade||'—')+' · Repositor: '+esc(f.repositor_nome||'—')+'</div>'+
+          '<div class="fdet">'+esc(f.endereco||'sem endereço')+' · '+esc(f.cidade||'—')+' · Repositor: '+esc(f.repositor_nome||'—')+(f.ultima_entrega_em ? ' · <strong>Último pedido entregue em '+new Date(f.ultima_entrega_em).toLocaleDateString('pt-BR')+'</strong>' : '')+'</div>'+
           '<div style="margin-top:5px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'+badgeStatus(f.status)+
             (pats.length ? pats.map(p => '<span class="badge" style="background:#EAF1FB;color:#2B5EA7">🧊 '+patRotulo(p)+'</span>').join('') : '<span style="font-size:.72rem;color:var(--text-light)">nenhum freezer alocado</span>')+
           '</div>'+
@@ -1142,16 +1140,61 @@ function irParaVisita(freezerId){
 }
 
 
+
+// ===================== DASHBOARD (Painel + Aging num só lugar) =====================
+let dashSubTab = 'resultado';
+async function renderDashboard(){
+  const hojeStr = new Date().toISOString().slice(0,10);
+  if (!painelMesAtual) painelMesAtual = hojeStr.slice(0,7)+'-01';
+  $('mainContent').innerHTML =
+    '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">'+
+      '<h2 style="margin:0">📊 Dashboard</h2>'+
+      '<label style="font-weight:600;font-size:.85rem;margin-left:8px">Mês</label>'+
+      '<input class="inp" type="month" id="painelMesInput" value="'+painelMesAtual.slice(0,7)+'" style="max-width:150px" onchange="painelMudarMes()">'+
+      '<span class="hint" style="margin:0">O mês vale para resultado, visitas e meta. Clientes e aging são sempre a posição de hoje.</span>'+
+    '</div>'+
+    '<div id="dashKpis" class="stat-box"><div class="loading">Carregando…</div></div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0">'+
+      [['resultado','📈 Resultado do mês'],['clientes','👥 Clientes e aging'],['rentab','💰 Rentabilidade por freezer'],['estoque','📦 Estoque']].map(([k,l]) =>
+        '<button class="btn btn-sm" id="dashBtn_'+k+'" onclick="dashMudarSub(\''+k+'\')">'+l+'</button>').join('')+
+    '</div>'+
+    '<div id="dashResultado"></div>'+
+    '<div id="dashAging" style="display:none"></div>'+
+    '<div id="painelEstoque" style="display:none"></div>';
+  dashStats = {};
+  await Promise.all([renderPainel('dashResultado'), renderAging('dashAging')]);
+  const k = (num, lbl, cor, dica) => '<div class="stat"'+(dica?' title="'+esc(dica)+'"':'')+'><div class="num"'+(cor?' style="color:'+cor+'"':'')+'>'+num+'</div><div class="lbl">'+lbl+'</div></div>';
+  const d = dashStats, ml = d.mesLabel || '';
+  $('dashKpis').innerHTML =
+    k(fmtMoeda(d.efetivada||0), 'Vendas efetivadas ('+ml+')', '#6B1E2E', 'Valor das vendas efetivadas no mês')+
+    k(fmtMoeda(d.proposta||0), 'Em proposta ('+ml+')', '#B8860B', 'Valor ainda não efetivado: intenção de compra, não é receita')+
+    k(d.pendentes||0, 'Propostas não efetivadas', (d.pendentes?'#B8860B':'#2E7D32'))+
+    k(d.visitas||0, 'Visitas ('+ml+')')+
+    k(d.ativos||0, 'Clientes ativos')+
+    k(d.comCompra||0, 'Já compraram', '#2E7D32')+
+    k(d.criticos||0, 'Críticos (91+ dias sem comprar ou nunca)', (d.criticos?'#B43C3C':'#2E7D32'))+
+    k(fmtMoeda(d.ticket||0), 'Ticket médio', null, 'Receita líquida ÷ número de compras (efetivadas e Loja de Fábrica)')+
+    k(d.risco||0, 'Freezers com risco de falha', (d.risco?'#B43C3C':'#2E7D32'));
+  dashMudarSub(dashSubTab);
+}
+async function dashMudarSub(tab){
+  dashSubTab = tab;
+  $('dashResultado').style.display = tab === 'resultado' ? '' : 'none';
+  $('dashAging').style.display = (tab === 'clientes' || tab === 'rentab') ? '' : 'none';
+  $('painelEstoque').style.display = tab === 'estoque' ? '' : 'none';
+  ['resultado','clientes','rentab','estoque'].forEach(k => { const b = $('dashBtn_'+k); if (b) b.classList.toggle('btn-outline', k !== tab); });
+  if (tab === 'clientes' || tab === 'rentab') agMudarSubTab(tab === 'rentab' ? 'rentabilidade' : 'clientes');
+  if (tab === 'estoque') await painelCarregarEstoque();
+}
+
 // ===================== PEDIDOS (quadro único: fila de produção, propostas e vendas) =====================
 // Pedido NÃO reserva nem bloqueia estoque. A baixa só acontece quando a Logística confirma o envio.
 const PED_ESTAGIO = {
-  fila:             { label:'Na fila',                 bg:'#EAF1FB', cor:'#2B5EA7', aberto:true },
-  producao:         { label:'Em produção',             bg:'#EEE9F4', cor:'#5B3F86', aberto:true },
-  proposta:         { label:'Aguardando efetivação',   bg:'#FDF3E3', cor:'#B8860B', aberto:true },
-  aguardando_envio: { label:'Aguardando envio (Logística)', bg:'#FDF3E0', cor:'#B8860B', aberto:true },
-  entregue:         { label:'Entregue',                bg:'#E8F3EA', cor:'#2E7D32', aberto:false },
-  atendida:         { label:'Atendida',                bg:'#E8F3EA', cor:'#2E7D32', aberto:false },
-  cancelado:        { label:'Cancelado',               bg:'#EEE',    cor:'#777',    aberto:false },
+  pedido:    { label:'Pedido de venda',                bg:'#EAF1FB', cor:'#2B5EA7', aberto:true },
+  confirmada:{ label:'Venda confirmada — na Logística', bg:'#FDF3E0', cor:'#B8860B', aberto:true },
+  entregue:  { label:'Entregue',                       bg:'#E8F3EA', cor:'#2E7D32', aberto:false },
+  atendida:  { label:'Encerrado',                      bg:'#EEE',    cor:'#777',    aberto:false },
+  cancelado: { label:'Cancelado',                      bg:'#FDEDEC', cor:'#B43C3C', aberto:false },
 };
 let pedLista = [], pedFiltro = 'abertos', pedAberto = {}, pedFreezers = [];
 
@@ -1196,17 +1239,20 @@ async function pedCarregar(){
       .map(i => { const pr = demProd(i.codigo_pa), v = demValores[d.id+'|'+i.codigo_pa];
         return { nome:i.produto_nome, qtd:demQtd(i.quantidade, pr && pr.unidades_por_caixa, i.unidade), unit:(v && v.preco_venda != null ? v.preco_venda : null), valor:(v && v.valor != null ? v.valor : null) }; });
     out.push({ key:'d'+d.id, tipo:'demanda', id:d.id, freezer_id:d.freezer_id, cod:f.codigo_cliente || '', nome:(f.nome_fantasia || f.ponto_venda || d.cliente), cidade:f.cidade || '',
-      data:String(d.criado_em||'').slice(0,10), valor:demValorDemanda(d), estagio:({aberta:'fila',em_producao:'producao',atendida:'atendida',cancelada:'cancelado'})[d.status] || 'fila',
+      data:String(d.criado_em||'').slice(0,10), valor:demValorDemanda(d), estagio:({aberta:'pedido',em_producao:'pedido',atendida:'atendida',cancelada:'cancelado'})[d.status] || 'pedido',
       itens:its, obs:d.observacao, urgente:d.urgencia==='urgente', necessaria:d.data_necessaria, quem:d.solicitante_nome, raw:d });
   });
   vis.forEach(v => {
     const f = fz(v.freezer_id), its = itens[v.id] || [], ents = entregas[v.id] || [];
     const soma = its.reduce((t,i) => t + Number(i.quantidade) * Number(i.valor_unitario), 0);
-    let est = 'proposta';
+    let est = 'pedido', sub = '';
     if (ents.includes('entregue')) est = 'entregue';
-    else if (v.status_venda === 'efetivada') est = (ents.length && ents.every(x => x === 'cancelada')) ? 'cancelado' : 'aguardando_envio';
+    else if (v.status_venda === 'efetivada'){
+      est = (ents.length && ents.every(x => x === 'cancelada')) ? 'cancelado' : 'confirmada';
+      sub = ents.includes('programada') ? 'programada em rota' : 'na fila da Logística';
+    }
     out.push({ key:'v'+v.id, tipo:'pedido', id:v.id, freezer_id:v.freezer_id, cod:f.codigo_cliente || '', nome:(f.nome_fantasia || f.ponto_venda || '—'), cidade:f.cidade || '',
-      data:v.data_visita, valor:(v.status_venda === 'efetivada' && v.valor_liquido != null ? Number(v.valor_liquido) : soma), estagio:est,
+      data:v.data_visita, valor:(v.status_venda === 'efetivada' && v.valor_liquido != null ? Number(v.valor_liquido) : soma), estagio:est, sub,
       itens:its.map(i => ({ nome:i.produto_nome, qtd:Number(i.quantidade).toLocaleString('pt-BR')+' '+(i.unidade==='caixa'?'cx':'un'), unit:Number(i.valor_unitario), valor:Number(i.quantidade)*Number(i.valor_unitario), id:i.id })),
       obs:v.observacoes, nota:v.numero_nota, envio:v.data_envio, quem:v.repositor_nome, raw:v });
   });
@@ -1221,9 +1267,9 @@ async function renderPedidos(){
     '<div class="card">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'+
         '<h2 style="margin:0">📦 Pedidos</h2>'+
-        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="mudarTab(\'visita\')">+ Novo pedido (visita)</button><button class="btn-outline btn btn-sm" onclick="pedNovoFila()">+ Pedido para a fila de produção</button></div>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="mudarTab(\'visita\')">+ Novo pedido (visita)</button><button class="btn-outline btn btn-sm" onclick="pedNovoFila()">+ Novo pedido sem visita</button></div>'+
       '</div>'+
-      '<p class="hint" style="margin-top:6px">Todos os pedidos num só lugar. <strong>Pedido não bloqueia estoque</strong> — a baixa só acontece quando a Logística confirma o envio. Clique no cartão para ver os itens e as ações.</p>'+
+      '<p class="hint" style="margin-top:6px">Fluxo: <strong>Pedido de venda</strong> → <strong>Venda confirmada</strong> (vai para a Logística) → <strong>Entregue</strong> (a Logística entrega, baixa o estoque e o freezer fica como pedido entregue). O pedido não bloqueia estoque. Clique no cartão para ver os itens e as ações.</p>'+
       '<div id="pedChips" style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0"></div>'+
       '<div class="field"><input class="inp" id="pedBusca" placeholder="Buscar por cliente, código, cidade, NF ou produto…" oninput="pedRender()"></div>'+
       '<div id="pedLista" style="margin-top:10px"></div>'+
@@ -1232,16 +1278,16 @@ async function renderPedidos(){
 }
 
 function pedFiltrar(l, f){
-  return l.filter(p => f === 'todos' ? true : f === 'abertos' ? PED_ESTAGIO[p.estagio].aberto : f === 'entregues' ? (p.estagio === 'entregue' || p.estagio === 'atendida') : p.estagio === 'cancelado');
+  return l.filter(p => f === 'todos' ? true : f === 'abertos' ? PED_ESTAGIO[p.estagio].aberto : f === 'entregues' ? (p.estagio === 'entregue' || p.estagio === 'atendida') : f === 'cancelados' ? p.estagio === 'cancelado' : p.estagio === f);
 }
 function pedSetFiltro(f){ pedFiltro = f; pedRender(); }
 function pedToggle(key){ pedAberto[key] = !pedAberto[key]; pedRender(); }
 
 function pedRender(){
-  const chips = [['abertos','Em aberto'],['entregues','Entregues'],['cancelados','Cancelados'],['todos','Todos']];
+  const chips = [['abertos','Em aberto'],['pedido','Pedido de venda'],['confirmada','Venda confirmada'],['entregue','Entregues'],['cancelados','Cancelados'],['todos','Todos']];
   $('pedChips').innerHTML = chips.map(([k,l]) => '<button class="btn'+(pedFiltro===k?'':'-outline')+' btn-sm" onclick="pedSetFiltro(\''+k+'\')">'+l+' ('+pedFiltrar(pedLista,k).length+')</button>').join('');
   const tokens = demNorm((($('pedBusca')||{}).value) || '').split(/\s+/).filter(Boolean);
-  const ordem = { fila:0, producao:1, proposta:2, aguardando_envio:3, entregue:4, atendida:5, cancelado:6 };
+  const ordem = { pedido:0, confirmada:1, entregue:2, atendida:3, cancelado:4 };
   const lista = pedFiltrar(pedLista, pedFiltro)
     .filter(p => !tokens.length || tokens.every(t => demNorm(p.cod+' '+p.nome+' '+p.cidade+' '+(p.nota||'')+' '+p.itens.map(i => i.nome).join(' ')).includes(t)))
     .sort((a,b) => (PED_ESTAGIO[a.estagio].aberto === PED_ESTAGIO[b.estagio].aberto ? (ordem[a.estagio]-ordem[b.estagio]) : (PED_ESTAGIO[a.estagio].aberto ? -1 : 1)) || String(b.data).localeCompare(String(a.data)));
@@ -1252,11 +1298,11 @@ function pedRender(){
       '<div onclick="pedToggle(\''+p.key+'\')" style="cursor:pointer;padding:10px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between">'+
         '<div style="min-width:200px;flex:2">'+
           '<div style="font-weight:700;font-size:.92rem">'+(p.cod ? '<span style="color:var(--text-light);font-weight:600">['+esc(p.cod)+']</span> ' : '')+esc(p.nome)+(p.urgente?' <span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 Urgente</span>':'')+'</div>'+
-          '<div class="hint" style="margin:2px 0 0">'+esc(p.cidade||'—')+' · '+(p.tipo==='demanda'?'fila de produção':'pedido de venda')+(p.nota?' · NF '+esc(p.nota):'')+'</div>'+
+          '<div class="hint" style="margin:2px 0 0">'+esc(p.cidade||'—')+' · '+(p.tipo==='demanda'?'pedido sem NF':'venda')+(p.nota?' · NF '+esc(p.nota):'')+'</div>'+
         '</div>'+
         '<div style="min-width:90px"><div style="font-size:.7rem;color:var(--text-light)">Data do pedido</div><div style="font-weight:600">'+demDataBR(p.data)+'</div></div>'+
         '<div style="min-width:100px;text-align:right"><div style="font-size:.7rem;color:var(--text-light)">Valor</div><div style="font-weight:700;color:var(--bordo-dark)">'+(p.valor ? fmtMoeda(p.valor) : '—')+'</div></div>'+
-        '<span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+st.label+'</span>'+
+        '<span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+st.label+(p.sub?' <span style="font-weight:400">('+p.sub+')</span>':'')+'</span>'+
         '<span style="font-size:.78rem;color:var(--text-light);white-space:nowrap">'+p.itens.length+' iten'+(p.itens.length===1?'':'s')+' '+(aberto?'▲':'▼')+'</span>'+
       '</div>'+
       (aberto ? '<div style="padding:4px 14px 12px;border-top:1px solid var(--border,#eee)">'+pedCorpo(p)+'</div>' : '')+
@@ -1266,22 +1312,21 @@ function pedRender(){
 
 function pedCorpo(p){
   const linhas = p.itens.map(i => '<tr><td>'+esc(i.nome)+'</td><td style="text-align:right">'+i.qtd+'</td><td style="text-align:right">'+(i.unit != null ? fmtMoeda(i.unit) : '—')+'</td><td style="text-align:right">'+(i.valor != null ? fmtMoeda(i.valor) : '—')+'</td>'+
-    (p.tipo==='pedido' && p.estagio!=='entregue' && souBackoffice && i.id ? '<td><button class="btn-outline btn btn-sm" style="color:#B43C3C;border-color:#E9B9A9;padding:2px 8px" onclick="excluirItemVisita(\''+i.id+'\',\''+p.id+'\')" title="Excluir este item">🗑</button></td>' : (p.tipo==='pedido' && souBackoffice ? '<td></td>' : ''))+'</tr>').join('');
+    (p.tipo==='pedido' && p.estagio==='pedido' && souBackoffice && i.id ? '<td><button class="btn-outline btn btn-sm" style="color:#B43C3C;border-color:#E9B9A9;padding:2px 8px" onclick="excluirItemVisita(\''+i.id+'\',\''+p.id+'\')" title="Excluir este item">🗑</button></td>' : (p.tipo==='pedido' && souBackoffice ? '<td></td>' : ''))+'</tr>').join('');
   const b = [];
   if (p.tipo === 'demanda'){
     const d = p.raw, souDono = meuPerfil && d.solicitante_id === meuPerfil.id, emAberto = d.status === 'aberta' || d.status === 'em_producao';
     if ((souBackoffice && emAberto) || (souDono && d.status === 'aberta')) b.push('<button class="btn-outline btn btn-sm" onclick="pedEditarDemanda(\''+d.id+'\')">✏️ Editar pedido</button>');
-    if (emAberto && (souBackoffice || souDono)) b.push('<button class="btn btn-sm" onclick="pedDemConverter(\''+d.id+'\')">🧾 Transformar em proposta</button>');
-    if (souBackoffice){
-      if (d.status === 'aberta') b.push('<button class="btn btn-sm" onclick="pedDemStatus(\''+d.id+'\',\'em_producao\')">▶ Em produção</button>');
-      if (emAberto) b.push('<button class="btn btn-sm" onclick="pedDemStatus(\''+d.id+'\',\'atendida\')">✅ Atendida</button>');
-      if (!emAberto) b.push('<button class="btn-outline btn btn-sm" onclick="pedDemStatus(\''+d.id+'\',\'aberta\')">↩ Reabrir</button>');
-      if (emAberto) b.push('<button class="btn-danger" onclick="pedDemStatus(\''+d.id+'\',\'cancelada\')">Cancelar</button>');
-    } else if (souDono && d.status === 'aberta') b.push('<button class="btn-danger" onclick="pedDemStatus(\''+d.id+'\',\'cancelada\')">Cancelar</button>');
+    if (emAberto && (souBackoffice || souDono)) b.push('<button class="btn btn-sm" onclick="pedConfirmarDemanda(\''+d.id+'\')">✅ Confirmar venda</button>');
+    if (emAberto && (souBackoffice || (souDono && d.status === 'aberta'))) b.push('<button class="btn-danger" onclick="pedDemStatus(\''+d.id+'\',\'cancelada\')">Cancelar pedido</button>');
+    if (souBackoffice && !emAberto && d.status === 'cancelada') b.push('<button class="btn-outline btn btn-sm" onclick="pedDemStatus(\''+d.id+'\',\'aberta\')">↩ Reabrir</button>');
   } else {
-    if (p.estagio === 'proposta') b.push('<button class="btn btn-sm" style="background:#B8860B" onclick="abrirModalEfetivar(\''+p.id+'\')">📝 Editar itens e efetivar venda</button>');
-    if (p.estagio === 'aguardando_envio') b.push('<span class="hint" style="margin:0;align-self:center">A Logística confirma o envio; a baixa do estoque acontece nesse momento.</span>');
-    if (p.estagio === 'entregue' && p.envio) b.push('<span class="hint" style="margin:0;align-self:center">🚚 Enviado em '+demDataBR(p.envio)+'</span>');
+    if (p.estagio === 'pedido'){
+      b.push('<button class="btn btn-sm" onclick="abrirModalEfetivar(\''+p.id+'\')">✅ Editar itens e confirmar venda</button>');
+      if (souBackoffice) b.push('<button class="btn-danger" onclick="pedCancelarPedidoVisita(\''+p.id+'\')">Cancelar pedido</button>');
+    }
+    if (p.estagio === 'confirmada') b.push('<span class="hint" style="margin:0;align-self:center">Com a Logística ('+esc(p.sub)+'). Quando entregar, o estoque baixa e o pedido passa para Entregue.</span>');
+    if (p.estagio === 'entregue' && p.envio) b.push('<span class="hint" style="margin:0;align-self:center">✅ Pedido entregue em '+demDataBR(p.envio)+'</span>');
     b.push('<button class="btn-outline btn btn-sm" onclick="irParaVisita(\''+p.freezer_id+'\')">📝 Nova visita</button>');
   }
   return (p.obs ? '<p style="margin:8px 0 6px;font-size:.84rem"><strong>Obs.:</strong> '+esc(p.obs)+'</p>' : '')+
@@ -1300,7 +1345,7 @@ function pedNovoFila(){
   demItensForm = [{ codigo_pa:'', quantidade:1 }];
   ['demCliente','demData','demObs'].forEach(i => $(i).value = '');
   $('demUrg').value = 'normal'; $('demTabela').value = '';
-  $('demFormTitulo').textContent = '📋 Novo pedido para a fila de produção';
+  $('demFormTitulo').textContent = '📋 Novo pedido de venda';
   $('demBtnEnviar').textContent = 'Registrar pedido';
   showMsg('demMsg','','');
   demRenderItensForm();
@@ -1313,12 +1358,18 @@ async function pedDemStatus(id, status){
   if (error){ alert('Erro: '+error.message); return; }
   await renderPedidos();
 }
-async function pedDemConverter(id){
+async function pedConfirmarDemanda(id){
   const d = demLista.find(x => x.id === id); if (!d) return;
-  if (!d.freezer_id){ alert('Vincule um freezer/cliente a este pedido (Editar pedido) antes de transformá-lo em proposta.'); return; }
-  if (!confirm('Transformar este pedido em proposta para "'+d.cliente+'"? Depois é só efetivar a venda e a Logística enviar.')) return;
-  const { error } = await sb.rpc('converter_demanda_em_proposta', { p_id:id });
-  if (error){ alert('Não foi possível criar a proposta:\n'+error.message); return; }
+  if (!d.freezer_id){ alert('Vincule o cliente ao pedido (Editar pedido) antes de confirmar a venda.'); return; }
+  const { data, error } = await sb.rpc('converter_demanda_em_proposta', { p_id:id });
+  if (error){ alert('Não foi possível confirmar:\n'+error.message); return; }
+  await renderPedidos();
+  if (data) await abrirModalEfetivar(data); // informe NF e forma de pagamento: a venda vai para a Logística
+}
+async function pedCancelarPedidoVisita(visitaId){
+  if (!confirm('Cancelar este pedido? A visita continua no histórico, mas o pedido sai da lista e da Logística.')) return;
+  const { error } = await sb.from('freezer_visitas').update({ pedido_tirado:false }).eq('id', visitaId);
+  if (error){ alert('Erro ao cancelar: '+error.message); return; }
   await renderPedidos();
 }
 
@@ -2822,7 +2873,7 @@ async function carregarHistorico(){
             (v.pedido_tirado ? (
               v.status_venda === 'efetivada'
                 ? '<span class="flag-pill on" style="background:#E7F3E8;color:#2E7D32;font-weight:600">✅ Venda efetivada'+(v.numero_nota ? ' — NF '+esc(v.numero_nota) : ' — aguardando NF')+'</span>'+
-                  (v.data_envio ? '<span class="flag-pill on" style="background:#E8EAF6;color:#3949AB;font-weight:600">🚚 Enviada em '+fmtData(v.data_envio)+'</span>'
+                  (v.data_envio ? '<span class="flag-pill on" style="background:#E8EAF6;color:#3949AB;font-weight:600">✅ Pedido entregue em '+fmtData(v.data_envio)+'</span>'
                     : (v.parcelas ? '' : '<span class="flag-pill" style="background:#FDF3E0;color:#B8860B;font-weight:600">⏳ Aguardando envio pela Logística</span>'))
                 : '<button class="btn btn-sm" style="background:#B8860B" onclick="abrirModalEfetivar(\''+v.id+'\')">📝 Efetivar venda</button>'
             ) : '')+
@@ -2955,8 +3006,10 @@ function mesLabelPtBr(dataYYYYMM01){
   return MES_NOMES[Number(mes)-1]+'/'+ano;
 }
 
-async function renderPainel(){
-  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
+let dashStats = {};
+async function renderPainel(alvoId){
+  const alvo = $(alvoId || 'mainContent');
+  alvo.innerHTML = '<div class="loading">Carregando…</div>';
   const hojeStr = new Date().toISOString().slice(0,10);
   if (!painelMesAtual) painelMesAtual = hojeStr.slice(0,7)+'-01';
   const [anoSel, mesSel] = painelMesAtual.split('-').map(Number);
@@ -2976,7 +3029,7 @@ async function renderPainel(){
     sb.from('freezer_visitas').select('id', { count: 'exact', head: true }).eq('pedido_tirado', true).or('status_venda.is.null,status_venda.neq.efetivada'),
   ]);
 
-  if (serieR.error){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro: '+esc(serieR.error.message)+'</div></div>'; return; }
+  if (serieR.error){ alvo.innerHTML = '<div class="card"><div class="empty">Erro: '+esc(serieR.error.message)+'</div></div>'; return; }
 
   const serie = serieR.data || [];
   const ranking = (rankingR.data || []).slice(0, 10);
@@ -2997,26 +3050,11 @@ async function renderPainel(){
     '</select>';
   }
 
-  painelSubTab = 'geral';
-  $('mainContent').innerHTML =
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
-      '<button class="btn btn-sm" id="painelBtnGeral" onclick="painelMudarSubTab(\'geral\')">📈 Visão geral</button>'+
-      '<button class="btn btn-outline btn-sm" id="painelBtnEstoque" onclick="painelMudarSubTab(\'estoque\')">📦 Estoque disponível</button>'+
-    '</div>'+
+  dashStats.visitas = totalVisitasMes; dashStats.proposta = totalPropostaMes; dashStats.efetivada = totalEfetivadaMes;
+  dashStats.pendentes = propostasPendentes; dashStats.risco = risco.length; dashStats.mesLabel = mesLabel;
+  alvo.innerHTML =
     '<div id="painelGeral">'+
-    '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">'+
-      '<label style="font-weight:600;font-size:.85rem">Mês</label>'+
-      '<input class="inp" type="month" id="painelMesInput" value="'+primeiroDiaMes.slice(0,7)+'" style="max-width:150px" onchange="painelMudarMes()">'+
-      (!souBackoffice ? '<span class="hint" style="margin:0">Mostrando só os números da sua carteira de freezers.</span>' : '')+
-    '</div>'+
-    '<div class="stat-box">'+
-      '<div class="stat"><div class="num">'+totalVisitasMes+'</div><div class="lbl">Visitas em '+mesLabel+'</div></div>'+
-      '<div class="stat"><div class="num" style="color:#D9B96A">'+fmtMoeda(totalPropostaMes)+'</div><div class="lbl">Proposta ('+mesLabel+')</div></div>'+
-      '<div class="stat"><div class="num" style="color:#6B1E2E">'+fmtMoeda(totalEfetivadaMes)+'</div><div class="lbl">Efetivada ('+mesLabel+')</div></div>'+
-      '<div class="stat"><div class="num" style="color:#4A1220">'+fmtMoeda(totalPropostaMes + totalEfetivadaMes)+'</div><div class="lbl">Total Proposta + Efetivada ('+mesLabel+')</div></div>'+
-      '<div class="stat"><div class="num" style="color:'+(propostasPendentes?'#B8860B':'#2E7D32')+'">'+propostasPendentes+'</div><div class="lbl">Propostas não efetivadas</div></div>'+
-      '<div class="stat"><div class="num" style="color:'+(risco.length?'#B43C3C':'#2E7D32')+'">'+risco.length+'</div><div class="lbl">Freezers com risco de falha</div></div>'+
-    '</div>'+
+    (!souBackoffice ? '<p class="hint">Mostrando só os números da sua carteira de freezers.</p>' : '')+
     '<div class="card">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
         '<h2 style="margin:0;font-size:.95rem">🎯 Meta do Mês</h2>'+
@@ -3039,20 +3077,10 @@ async function renderPainel(){
     '<div class="card"><h2>Freezers com risco de falha</h2><div class="table-wrap"><table><thead><tr><th>Freezer</th><th>Rede</th><th>Última visita</th><th>Sinalização</th></tr></thead><tbody>'+
       (risco.length ? risco.map(f => '<tr><td>'+esc(f.ponto_venda)+'</td><td>'+esc(f.rede||'—')+'</td><td>'+fmtData(f.data_visita)+'</td><td>'+(f.risco_falha_geral?'<span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🚨 Risco geral</span> ':'')+(f.falha_led?'<span class="flag-pill" style="background:#FDF3E3;color:#B8860B">⚠️ LED</span>':'')+'</td></tr>').join('') : '<tr><td colspan="4">Nenhum freezer com risco sinalizado. 🎉</td></tr>')+
     '</tbody></table></div></div>'+
-    '</div>'+
-    '<div id="painelEstoque" style="display:none"></div>';
+    '</div>';
 
   desenharGraficosPainel(serie, ranking);
   await carregarMetaPainel();
-}
-
-async function painelMudarSubTab(tab){
-  painelSubTab = tab;
-  $('painelGeral').style.display = tab === 'geral' ? '' : 'none';
-  $('painelEstoque').style.display = tab === 'estoque' ? '' : 'none';
-  $('painelBtnGeral').classList.toggle('btn-outline', tab !== 'geral');
-  $('painelBtnEstoque').classList.toggle('btn-outline', tab !== 'estoque');
-  if (tab === 'estoque') await painelCarregarEstoque();
 }
 
 // Disponível = estoque atual menos tudo o que já está reservado em propostas (efetivadas ou não). Vem pronto do banco.
@@ -3164,7 +3192,7 @@ function painelMudarMes(){
   const valor = $('painelMesInput').value; // 'YYYY-MM'
   if (!valor) return;
   painelMesAtual = valor+'-01';
-  renderPainel(); // recarrega tudo (cards, gráficos, ranking e meta) pro mês escolhido
+  renderDashboard(); // recarrega tudo (cards, gráficos, ranking e meta) pro mês escolhido
 }
 
 async function salvarMetaPainel(){
@@ -4285,13 +4313,14 @@ function agFaixaDe(c){
   return AG_FAIXAS.find(x => x.min != null && c.dias >= x.min && c.dias <= x.max);
 }
 
-async function renderAging(){
-  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
+async function renderAging(alvoId){
+  const alvo = $(alvoId || 'mainContent');
+  alvo.innerHTML = '<div class="loading">Carregando…</div>';
   agFaixaFiltro = '';
   agClasseFiltro = '';
   agSubTab = 'clientes';
   try { await agCarregarDados(); }
-  catch (err){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro ao carregar aging: '+esc(err.message||String(err))+'</div></div>'; return; }
+  catch (err){ alvo.innerHTML = '<div class="card"><div class="empty">Erro ao carregar aging: '+esc(err.message||String(err))+'</div></div>'; return; }
 
   const { clientes, hoje } = agDados;
   const ativos = clientes.filter(c => c.f.status === 'ativo');
@@ -4305,18 +4334,8 @@ async function renderAging(){
   const dispo = AG_JANELAS.map((n, i) => comCompra.filter(c => c.medias[i].disponivel).length);
   const avisos = AG_JANELAS.map((n, i) => '<li>Média de '+n+' meses: disponível para <strong>'+dispo[i]+' de '+comCompra.length+'</strong> freezers com compra</li>').join('');
 
-  $('mainContent').innerHTML =
-    '<div class="stat-box">'+
-      '<div class="stat"><div class="num">'+ativos.length+'</div><div class="lbl">Clientes ativos</div></div>'+
-      '<div class="stat"><div class="num" style="color:#2E7D32">'+comCompra.length+'</div><div class="lbl">Já compraram</div></div>'+
-      '<div class="stat"><div class="num" style="color:'+(criticos?'#B43C3C':'#2E7D32')+'">'+criticos+'</div><div class="lbl">Críticos (91+ dias ou nunca)</div></div>'+
-      '<div class="stat"><div class="num">'+fmtMoeda(ticketGeral)+'</div><div class="lbl">Ticket médio geral</div></div>'+
-      '<div class="stat"><div class="num">'+Math.round(mediaDias)+'</div><div class="lbl">Média de dias desde a última compra</div></div>'+
-    '</div>'+
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
-      '<button class="btn btn-sm" id="agBtnClientes" onclick="agMudarSubTab(\'clientes\')">👥 Clientes</button>'+
-      '<button class="btn btn-outline btn-sm" id="agBtnRentab" onclick="agMudarSubTab(\'rentabilidade\')">💰 Rentabilidade por freezer</button>'+
-    '</div>'+
+  dashStats.ativos = ativos.length; dashStats.comCompra = comCompra.length; dashStats.criticos = criticos; dashStats.ticket = ticketGeral;
+  alvo.innerHTML =
     '<div id="agPainelClientes">'+
     '<div class="card">'+
       '<h2 style="font-size:.95rem">Aging — clientes ativos por tempo desde a última compra</h2>'+
@@ -4396,8 +4415,6 @@ function agMudarSubTab(tab){
   agSubTab = tab;
   $('agPainelClientes').style.display = tab === 'clientes' ? '' : 'none';
   $('agPainelRentab').style.display = tab === 'rentabilidade' ? '' : 'none';
-  $('agBtnClientes').classList.toggle('btn-outline', tab !== 'clientes');
-  $('agBtnRentab').classList.toggle('btn-outline', tab !== 'rentabilidade');
 }
 
 // Plugin: escreve o valor absoluto acima de cada barra (aparece nas capturas de tela)
