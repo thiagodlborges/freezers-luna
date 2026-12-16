@@ -34,6 +34,10 @@
   nav.tabs{display:flex;flex-direction:column;gap:2px;background:var(--white);border-right:1px solid var(--creme-dark);padding:16px 12px;width:230px;flex:0 0 230px;position:sticky;top:66px;height:calc(100vh - 66px);overflow-y:auto}
   .tab{padding:9px 14px;font-size:.82rem;font-weight:500;color:var(--text-light);cursor:pointer;border-radius:8px;border-left:3px solid transparent;white-space:nowrap;display:flex;align-items:center;gap:10px}
   .tab:hover{background:var(--creme)}
+  #subNav{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px}
+  #subNav:empty{display:none}
+  .subtab{padding:7px 14px;font-size:.8rem;font-weight:500;color:var(--text-light);cursor:pointer;border-radius:20px;background:var(--creme);border:1px solid transparent}
+  .subtab.active{color:var(--white);background:var(--bordo);font-weight:600}
   .tab.active{color:var(--bordo);background:var(--creme);border-left-color:var(--bordo);font-weight:600}
 
   #sidebarOverlay{display:none;position:fixed;inset:0;background:rgba(44,24,16,.5);z-index:149}
@@ -148,6 +152,8 @@
 
 <div class="app-layout">
 <nav class="tabs" id="sidebarNav">
+  <div id="hubTabs"></div>
+  <div id="legacyTabs" style="display:none">
   <div class="tab active" id="tabFreezers" data-tab="freezers" onclick="mudarTab('freezers')">🧊 Freezers</div>
   <div class="tab" id="tabPatrimonio" data-tab="patrimonio" onclick="mudarTab('patrimonio')">🏷️ Patrimônio</div>
   <div class="tab" id="tabPrecificacaoFreezers" data-tab="precificacao" onclick="mudarTab('precificacao')">💲 Precificação</div>
@@ -156,16 +162,17 @@
   <div class="tab" id="tabDemandas" data-tab="demandas" onclick="mudarTab('demandas')">🏭 Produção</div>
   <div class="tab" id="tabAmostras" data-tab="amostras" onclick="mudarTab('amostras')">🎁 Amostras</div>
   <div class="tab" id="tabHistorico" data-tab="historico" onclick="mudarTab('historico')">📋 Histórico</div>
-  <div class="tab" id="tabRentabilidade" data-tab="rentabilidade" onclick="mudarTab('rentabilidade')">📊 Reposição</div>
+  <div class="tab" id="tabRentabilidade" data-tab="rentabilidade" onclick="mudarTab('rentabilidade')">📈 Reposição</div>
   <div class="tab" id="tabPainel" data-tab="dashboard" onclick="mudarTab('dashboard')">📊 Dashboard</div>
   <div class="tab" id="tabVendasDia" data-tab="vendasdia" onclick="mudarTab('vendasdia')">🧾 Vendas do Dia</div>
   <div class="tab" id="tabRotas" data-tab="rotas" onclick="mudarTab('rotas')">🗺️ Rotas</div>
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-5</div>
+  </div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-6</div>
 </nav>
 
-<main id="mainContent"><div class="loading">Carregando…</div></main>
+<main><div id="subNav"></div><div id="mainContent"><div class="loading">Carregando…</div></div></main>
 </div>
 </div>
 
@@ -313,18 +320,6 @@
       <button class="btn-outline btn" onclick="fecharModal('modalTabelaPreco')">Cancelar</button>
     </div>
     <div class="msg" id="tpMsg"></div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="modalReserva">
-  <div class="modal" style="max-width:620px">
-    <h3 id="resTitulo">Gerir reserva</h3>
-    <div id="resCorpo"></div>
-    <div class="modal-actions" style="margin-top:14px">
-      <button class="btn" id="resBtnOk" onclick="resConfirmar()">Confirmar</button>
-      <button class="btn-outline btn" onclick="fecharModal('modalReserva')">Cancelar</button>
-    </div>
-    <div class="msg" id="resMsg"></div>
   </div>
 </div>
 
@@ -518,6 +513,7 @@ async function verificarAcessoEIniciar(){
 
   $('carregandoOverlay').style.display = 'none';
   $('appRoot').style.display = 'block';
+  montarMenu();
   await mudarTab(souDemandasApenas ? 'pedidos' : 'freezers');
 }
 
@@ -528,12 +524,37 @@ function toggleSidebar(force){
   overlay.classList.toggle('show', show);
 }
 
+const HUBS = [
+  { id:'clientes',  icone:'🧊', nome:'Clientes',          subs:[['freezers','Clientes e freezers'],['patrimonio','Patrimônio'],['precificacao','Preços']] },
+  { id:'visitas',   icone:'📝', nome:'Visitas',           subs:[['visita','Nova visita'],['historico','Histórico'],['rotas','Rotas'],['frequencia','Frequência']] },
+  { id:'pedidos',   icone:'📦', nome:'Pedidos',           subs:[['pedidos','Pedidos'],['amostras','Amostras'],['vendasdia','Vendas do dia']] },
+  { id:'producao',  icone:'🏭', nome:'Produção e reposição', subs:[['demandas','Produção'],['rentabilidade','Reposição']] },
+  { id:'dashboard', icone:'📊', nome:'Dashboard',         subs:[['dashboard','Dashboard']] },
+  { id:'lojafab',   icone:'🏪', nome:'Loja de Fábrica',   subs:[['lojafab','Loja de Fábrica']] },
+];
+const TAB_EL = { freezers:'tabFreezers', patrimonio:'tabPatrimonio', precificacao:'tabPrecificacaoFreezers', visita:'tabVisita', pedidos:'tabPedidos', demandas:'tabDemandas', amostras:'tabAmostras', historico:'tabHistorico',
+  rentabilidade:'tabRentabilidade', dashboard:'tabPainel', vendasdia:'tabVendasDia', rotas:'tabRotas', frequencia:'tabFrequencia', lojafab:'tabLojaFab' };
+// uma aba existe para o usuário se o controle de acesso antigo não a escondeu
+function tabVisivel(t){ const el = $(TAB_EL[t]); return !!el && el.style.display !== 'none'; }
+function hubDe(tab){ return HUBS.find(h => h.subs.some(x => x[0] === tab)); }
+function montarMenu(){
+  $('hubTabs').innerHTML = HUBS.map(h => {
+    const subs = h.subs.filter(x => tabVisivel(x[0]));
+    if (!subs.length) return '';
+    return '<div class="tab" data-hub="'+h.id+'" onclick="mudarTab(\''+subs[0][0]+'\')">'+h.icone+' '+h.nome+'</div>';
+  }).join('');
+}
+function renderSubNav(tab){
+  const h = hubDe(tab), subs = h ? h.subs.filter(x => tabVisivel(x[0])) : [];
+  $('subNav').innerHTML = subs.length > 1 ? subs.map(x => '<div class="subtab'+(x[0]===tab?' active':'')+'" onclick="mudarTab(\''+x[0]+'\')">'+x[1]+'</div>').join('') : '';
+  document.querySelectorAll('#hubTabs .tab').forEach(t => t.classList.toggle('active', !!h && t.dataset.hub === h.id));
+}
 async function mudarTab(tab){
   if (tab === 'painel' || tab === 'aging') tab = 'dashboard';
   if (souDemandasApenas && tab !== 'demandas' && tab !== 'pedidos') tab = 'pedidos';
   currentTab = tab;
   toggleSidebar(false);
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  renderSubNav(tab);
   if (tab === 'freezers') await renderFreezers();
   else if (tab === 'precificacao') await renderPrecificacaoFreezers();
   else if (tab === 'visita') await renderNovaVisita();
@@ -546,7 +567,6 @@ async function mudarTab(tab){
   else if (tab === 'lojafab') await renderLojaFab();
   else if (tab === 'amostras') await renderAmostras();
   else if (tab === 'demandas') await renderDemandas();
-  else if (tab === 'reservas') await renderReservas();
   else if (tab === 'patrimonio') await renderPatrimonio();
   else if (tab === 'pedidos') await renderPedidos();
 }
@@ -1686,120 +1706,8 @@ async function demEnviar(){
 
 // ---- identificação do cliente, busca e visão por cliente ----
 function demNorm(s){ return String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
-function demFreezerDe(d){ return d.freezer_id ? demFreezers.find(f => f.id === d.freezer_id) : null; }
-function demClienteHtml(d){
-  const f = demFreezerDe(d);
-  const cod = f && f.codigo_cliente ? '['+esc(f.codigo_cliente)+'] ' : '';
-  const rede = f && f.rede ? ' <span style="font-weight:400;font-size:.78rem;color:var(--text-light)">('+esc(f.rede)+')</span>' : '';
-  const det = f ? [f.codigo ? 'Freezer '+f.codigo : '', f.cidade].filter(Boolean).join(' · ') : '';
-  return '<strong>'+cod+esc(d.cliente)+'</strong>'+rede+(det ? '<div style="font-size:.74rem;color:var(--text-light)">'+esc(det)+'</div>' : '');
-}
-function demTextoBusca(d){
-  const f = demFreezerDe(d) || {};
-  return demNorm([d.cliente, f.codigo_cliente, f.codigo, f.cidade, f.rede, d.solicitante_nome, d.observacao, (DEM_STATUS[d.status]||{}).label, d.urgencia === 'urgente' ? 'urgente' : '',
-    (d.freezer_demanda_itens||[]).map(i => i.produto_nome).join(' '), demDataBR(d.data_necessaria)].join(' '));
-}
-function demBateBusca(d, tokens){ if (!tokens.length) return true; const t = demTextoBusca(d); return tokens.every(x => t.includes(x)); }
-function demRenderPorCliente(lista){
-  const grupos = {};
-  lista.forEach(d => { const key = d.freezer_id || ('t:'+demNorm(d.cliente)); (grupos[key] = grupos[key] || { d0:d, demandas:[] }).demandas.push(d); });
-  const dias = ts => Math.floor((Date.now() - new Date(ts).getTime()) / 86400000);
-  const arr = Object.values(grupos).map(g => {
-    g.valor = g.demandas.reduce((t,d) => t + demValorDemanda(d), 0);
-    g.abertas = g.demandas.filter(d => d.status === 'aberta' || d.status === 'em_producao');
-    g.urgentes = g.abertas.filter(d => d.urgencia === 'urgente').length;
-    g.prontas = g.abertas.filter(demEstoqueOk).length;
-    g.antiga = g.abertas.length ? Math.max.apply(null, g.abertas.map(d => dias(d.criado_em))) : 0;
-    return g;
-  }).sort((a,b) => (b.valor - a.valor) || demNorm(a.d0.cliente).localeCompare(demNorm(b.d0.cliente)));
-  demClientesVista = arr;
-  return arr.map((g, idx) => {
-    const itens = g.demandas.slice().sort((a,b) => (b.criado_em||'').localeCompare(a.criado_em||'')).map(d => {
-      const st = DEM_STATUS[d.status] || { label:d.status, bg:'#EEE', cor:'#555' };
-      return '<tr><td>'+demDataBR(d.criado_em)+'</td><td><span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+esc(st.label)+'</span>'+(d.urgencia==='urgente'?' 🔥':'')+'</td>'+
-        '<td style="font-size:.8rem">'+(d.freezer_demanda_itens||[]).map(i => esc(i.produto_nome)+': '+esc(demQtd(i.quantidade, (demProd(i.codigo_pa)||{}).unidades_por_caixa, i.unidade))).join('<br>')+'</td>'+
-        '<td style="text-align:right">'+fmtMoeda(demValorDemanda(d))+'</td></tr>';
-    }).join('');
-    return '<details style="border:1px solid var(--creme-dark);border-radius:8px;margin-bottom:8px;padding:8px 12px">'+
-      '<summary style="cursor:pointer;display:flex;gap:16px;flex-wrap:wrap;align-items:center"><span style="min-width:260px">'+demClienteHtml(g.d0)+'</span>'+
-        '<span style="font-size:.8rem"><strong>'+g.demandas.length+'</strong> demanda'+(g.demandas.length===1?'':'s')+'</span>'+
-        '<span style="font-size:.8rem">Valor <strong>'+fmtMoeda(g.valor)+'</strong></span>'+
-        (g.urgentes ? '<span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 '+g.urgentes+' urgente'+(g.urgentes===1?'':'s')+'</span>' : '')+
-        (g.prontas ? '<span class="flag-pill" style="background:#E8F3EA;color:#2E7D32">✅ '+g.prontas+' pronta'+(g.prontas===1?'':'s')+' p/ proposta</span>' : '')+
-        (g.abertas.length ? '<span style="font-size:.78rem;color:'+(g.antiga>14?'#B8860B':'var(--text-light)')+'">mais antiga em aberto: há '+g.antiga+' dia'+(g.antiga===1?'':'s')+'</span>' : '')+'</summary>'+
-      '<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Registrada</th><th>Situação</th><th>Itens</th><th style="text-align:right">Valor</th></tr></thead><tbody>'+itens+'</tbody></table></div>'+
-      '<div style="margin-top:6px"><button class="btn-outline btn btn-sm" onclick="demAbrirCliente('+idx+')">Abrir as demandas deste cliente na lista</button></div></details>';
-  }).join('');
-}
 let demClientesVista = [];
-function demAbrirCliente(idx){
-  const g = demClientesVista[idx]; if (!g) return;
-  const f = demFreezerDe(g.d0);
-  demVisao = 'lista'; $('demVisaoSel').value = 'lista';
-  $('demBusca').value = f && f.codigo_cliente ? f.codigo_cliente : g.d0.cliente;
-  demRenderLista();
-}
 
-function demRenderLista(){
-  const f = demFiltroStatus;
-  const ordem = { aberta:0, em_producao:1, atendida:2, cancelada:3 };
-  const tokens = demNorm((($('demBusca')||{}).value) || '').split(/\s+/).filter(Boolean);
-  const lista = demLista
-    .filter(d => f === 'todas' ? true : f === 'abertas' ? (d.status === 'aberta' || d.status === 'em_producao') : d.status === f)
-    .filter(d => demBateBusca(d, tokens))
-    .sort((a,b) => (ordem[a.status]-ordem[b.status]) || ((b.urgencia==='urgente')-(a.urgencia==='urgente')) || (b.criado_em||'').localeCompare(a.criado_em||''));
-  const el = $('demLista');
-  if (!lista.length){ el.innerHTML = '<div class="empty">'+(tokens.length ? 'Nenhuma demanda encontrada para essa busca.' : 'Nenhuma demanda neste filtro.')+'</div>'; return; }
-  if (demVisao === 'cliente'){ el.innerHTML = demRenderPorCliente(lista); return; }
-  el.innerHTML = lista.map(d => {
-    const st = DEM_STATUS[d.status] || { label:d.status, bg:'#EEE', cor:'#555' };
-    const souDono = meuPerfil && d.solicitante_id === meuPerfil.id;
-    const itens = (d.freezer_demanda_itens || []).slice().sort((x,y) => (x.produto_nome||'').localeCompare(y.produto_nome||'','pt-BR'));
-    const b = [];
-    const emAberto = d.status === 'aberta' || d.status === 'em_producao';
-    if (emAberto && !souDemandasApenas && (souBackoffice || souDono) ){
-      b.push('<button class="btn btn-sm" onclick="demConverter(\''+d.id+'\')">🧾 Transformar em proposta</button>');
-    }
-    if ((souBackoffice && emAberto) || (souDono && d.status === 'aberta')){
-      b.push('<button class="btn-outline btn btn-sm" onclick="demIniciarEdicao(\''+d.id+'\')">✏️ Editar</button>');
-    }
-    if (souBackoffice){
-      if (d.status === 'aberta') b.push('<button class="btn btn-sm" onclick="demStatus(\''+d.id+'\',\'em_producao\')">▶ Em produção</button>');
-      if (d.status === 'aberta' || d.status === 'em_producao') b.push('<button class="btn btn-sm" onclick="demStatus(\''+d.id+'\',\'atendida\')">✅ Atendida</button>');
-      if (d.status === 'em_producao' || d.status === 'atendida' || d.status === 'cancelada') b.push('<button class="btn-outline btn btn-sm" onclick="demStatus(\''+d.id+'\',\'aberta\')">↩ Reabrir</button>');
-      if (d.status === 'aberta' || d.status === 'em_producao') b.push('<button class="btn-danger" onclick="demStatus(\''+d.id+'\',\'cancelada\')">Cancelar</button>');
-    } else if (souDono && d.status === 'aberta'){
-      b.push('<button class="btn-danger" onclick="demStatus(\''+d.id+'\',\'cancelada\')">Cancelar</button>');
-    }
-    return '<div class="card" style="margin:0 0 10px;border-left:4px solid '+st.cor+'">'+
-      '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">'+
-        '<div>'+demClienteHtml(d)+(d.urgencia==='urgente'?' <span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">🔥 Urgente</span>':'')+
-          '<div class="hint" style="margin:2px 0 0">Por '+esc(d.solicitante_nome)+' em '+demDataBR(d.criado_em)+' · Precisa até: <strong>'+demDataBR(d.data_necessaria)+'</strong>'+(d.origem==='nova_visita'?' · gerada na Nova Visita':'')+
-            (demTabelaNome[d.id] ? ' · Tabela: <strong>'+esc(demTabelaNome[d.id])+'</strong>'+(d.tabela_preco_id?'':' (automática)') : '')+'</div></div>'+
-        '<span class="flag-pill" style="background:'+st.bg+';color:'+st.cor+'">'+esc(st.label)+'</span>'+
-      '</div>'+
-      (d.observacao ? '<p style="margin:8px 0 6px;font-size:.85rem"><strong>Obs.:</strong> '+esc(d.observacao)+'</p>' : '')+
-      '<div class="table-wrap"><table><thead><tr><th>Produto</th><th style="text-align:right">Quantidade</th><th style="text-align:right">Preço de venda</th><th style="text-align:right">Valor</th></tr></thead><tbody>'+
-        itens.map(i => {
-          const p = demProd(i.codigo_pa), v = demValores[d.id+'|'+i.codigo_pa], upc = p && Number(p.unidades_por_caixa) > 1;
-          const sufixo = upc ? '/cx' : (/^cx/i.test(i.unidade||'') ? '/cx' : '/un');
-          return '<tr><td>'+esc(i.produto_nome)+'</td><td style="text-align:right">'+demQtd(i.quantidade, p && p.unidades_por_caixa, i.unidade)+'</td>'+
-            '<td style="text-align:right">'+(v && v.preco_venda != null ? fmtMoeda(v.preco_venda)+' <span style="color:var(--text-light);font-size:.74rem">'+sufixo+'</span>' : '<span title="Sem preço cadastrado para este produto">—</span>')+'</td>'+
-            '<td style="text-align:right">'+(v && v.valor != null ? fmtMoeda(v.valor) : '—')+'</td></tr>';
-        }).join('')+
-        (function(){
-          const vs = itens.map(i => demValores[d.id+'|'+i.codigo_pa]).filter(v => v && v.valor != null);
-          if (!vs.length) return '';
-          const semPreco = vs.length < itens.length;
-          return '<tr><td colspan="3" style="text-align:right;font-weight:700">Valor da demanda'+(semPreco?' <span style="font-weight:400;color:var(--text-light)">(sem os itens sem preço)</span>':'')+'</td><td style="text-align:right;font-weight:700;color:var(--bordo-dark)">'+fmtMoeda(vs.reduce((s,v) => s + Number(v.valor), 0))+'</td></tr>';
-        })()+
-      '</tbody></table></div>'+
-      (d.visita_id ? '<p class="hint" style="margin:6px 0 0;color:#2E7D32"><strong>🧾 Proposta gerada</strong> — acompanhe em Histórico, aguardando a efetivação.</p>' : '')+
-      (d.atualizado_por_nome && d.status !== 'aberta' ? '<p class="hint" style="margin:6px 0 0">Atualizada por '+esc(d.atualizado_por_nome)+' em '+demDataBR(d.atualizado_em)+'</p>' : '')+
-      (b.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+b.join('')+'</div>' : '')+
-    '</div>';
-  }).join('');
-}
 
 function demIniciarEdicao(id){
   const d = demLista.find(x => x.id === id);
@@ -1822,24 +1730,7 @@ function demIniciarEdicao(id){
   $('modalPedFila').classList.add('show');
 }
 
-async function demConverter(id){
-  const d = demLista.find(x => x.id === id);
-  if (!d) return;
-  if (!d.freezer_id){ alert('Vincule um freezer a esta demanda (botão Editar) antes de transformá-la em proposta.'); return; }
-  const itens = (d.freezer_demanda_itens || []);
-  if (!confirm('Transformar esta demanda em proposta para "'+d.cliente+'"?\n\n'+itens.map(i => '• '+i.produto_nome+': '+demQtd(i.quantidade, (demProd(i.codigo_pa)||{}).unidades_por_caixa, i.unidade)).join('\n')+'\n\nA proposta fica aguardando a efetivação e a demanda é marcada como atendida.')) return;
-  const { error } = await sb.rpc('converter_demanda_em_proposta', { p_id: id });
-  if (error){ alert('Não foi possível criar a proposta:\n'+error.message); await renderDemandas(); return; }
-  await renderDemandas();
-  showMsg('demMsg', 'Proposta criada para "'+d.cliente+'"! Ela está em Histórico, aguardando a efetivação.', 'ok');
-}
 
-async function demStatus(id, status){
-  if (status === 'cancelada' && !confirm('Cancelar esta demanda?')) return;
-  const { error } = await sb.rpc('atualizar_status_demanda', { p_id: id, p_status: status });
-  if (error){ alert('Erro: '+error.message); return; }
-  await renderDemandas();
-}
 
 // ----- Consolidado para a produção (fábrica) -----
 async function demCarregarConsolidado(){
@@ -2024,201 +1915,9 @@ function demExportarRuptura(){
 }
 
 // ----- Nova Visita: sem estoque -> registrar como demanda -----
-async function nvMostrarAcaoDemanda(){
-  await atualizarEstoqueProdutos(); // posição atual do estoque
-  demNvItens = itensVisitaAtual.map(it => {
-    const p = produtoDoItem(it);
-    if (!p || p.estoque_disp == null) return null;
-    const q = Number(it.quantidade) || 0, need = q * (it.unidade === 'caixa' ? upcProduto(p) : 1);
-    return need > p.estoque_disp ? { produto_id: it.produto_id, produto_avulso_id: it.produto_avulso_id, unidade: it.unidade, quantidade: q, produto_nome: it.produto_nome } : null;
-  }).filter(Boolean);
-  const el = $('nvDemandaAcao');
-  if (!el) return;
-  el.innerHTML = demNvItens.length
-    ? '<button class="btn-outline btn btn-sm" onclick="nvRegistrarDemanda()">📋 Registrar o que falta como demanda de produção</button>'
-    : '';
-}
-async function nvRegistrarDemanda(){
-  if (!demNvItens.length) return;
-  const fid = $('nvFreezer').value;
-  const fz = (freezersCache || []).find(f => f.id === fid);
-  if (!fz){ alert('Selecione o freezer da visita primeiro.'); return; }
-  if (!confirm('Registrar como demanda de produção para "'+fz.ponto_venda+'"?\n\n'+demNvItens.map(i => '• '+i.produto_nome+': '+i.quantidade+' '+(i.unidade==='caixa'?'cx':'un')).join('\n'))) return;
-  const { error } = await sb.rpc('registrar_demanda', {
-    p_cliente: fz.ponto_venda, p_freezer_id: fz.id, p_data_necessaria: null, p_urgencia: 'normal',
-    p_observacao: 'Gerada na Nova Visita por falta de estoque.', p_itens: demNvItens, p_origem: 'nova_visita', p_tabela_preco_id: fz.tabela_preco_id || null });
-  if (error){ showMsg('nvMsg','Erro ao registrar a demanda: '+error.message,'err'); return; }
-  $('nvDemandaAcao').innerHTML = '';
-  showMsg('nvMsg','Demanda registrada! A fábrica já vê o que precisa produzir. A proposta continua sem ser criada por falta de estoque.','ok');
-}
 
-// ===================== GESTÃO DE RESERVAS =====================
-// O padrão continua: a primeira proposta que entra leva a reserva. Aqui o backoffice libera ou remaneja reservas de propostas
-// ainda não efetivadas para outros pedidos (demandas), com histórico.
-let resLinhas = [], resProdutos = {}, resDemandas = [], resMov = [], resAcao = null, resAviso = '';
 
-async function renderReservas(){
-  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
-  const [rR, pR, dR, mR] = await Promise.all([
-    sb.rpc('freezer_reservas_painel'),
-    sb.rpc('freezer_estoque_disponivel_painel'),
-    sb.from('freezer_demandas').select('*, freezer_demanda_itens(*)').in('status', ['aberta','em_producao']).order('criado_em'),
-    sb.from('freezer_reserva_movimentos').select('*').order('criado_em', { ascending:false }).limit(30),
-  ]);
-  const erro = [rR,pR,dR].find(x => x.error);
-  if (erro){ $('mainContent').innerHTML = '<div class="card"><div class="empty">Erro ao carregar as reservas: '+esc(erro.error.message)+'</div></div>'; return; }
-  resLinhas = rR.data || [];
-  resProdutos = {}; (pR.data || []).forEach(x => { resProdutos[x.codigo] = x; });
-  resDemandas = dR.data || [];
-  resMov = mR.data || [];
-  $('mainContent').innerHTML =
-    '<div id="resAvisoBox"></div><div id="resStats" class="stat-box"></div>'+
-    '<div class="card">'+
-      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
-        '<h2 style="margin:0">🔒 Reservas de estoque</h2>'+
-        '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">'+
-          '<input class="inp" id="resBusca" placeholder="Buscar produto, cliente…" style="min-width:210px" oninput="resRenderLista()">'+
-          '<label style="font-size:.8rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="resSoDemanda" onchange="resRenderLista()"> Só com demanda aguardando</label>'+
-          '<label style="font-size:.8rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="resSoAntigas" onchange="resRenderLista()"> Só reservas com +14 dias</label>'+
-          '<label style="font-size:.8rem;display:flex;align-items:center;gap:5px"><input type="checkbox" id="resSoExcesso" onchange="resRenderLista()"> Só reservado acima do estoque</label>'+
-          '<button class="btn-outline btn btn-sm" onclick="renderReservas()">🔄 Atualizar</button>'+
-        '</div>'+
-      '</div>'+
-      '<p class="hint" style="margin-top:6px">A primeira proposta que entra continua levando a reserva. Aqui você pode <strong>liberar</strong> a reserva de uma proposta ainda não efetivada ou <strong>remanejá-la</strong> para uma demanda que está esperando. A parte liberada vira demanda de produção do cliente original, para ele não ser esquecido.</p>'+
-      '<div id="resLista" style="margin-top:10px"></div>'+
-    '</div>'+
-    '<div class="card"><h2 style="margin:0 0 6px;font-size:.95rem">Últimas movimentações</h2><div id="resHistorico"></div></div>';
-  resRenderAviso(); resRenderStats(); resRenderLista(); resRenderHistorico();
-}
-function resRenderAviso(){
-  const el = $('resAvisoBox'); if (!el) return;
-  el.innerHTML = resAviso ? '<div class="card" style="background:#E8F3EA;border-left:4px solid #2E7D32;padding:10px 14px;margin-bottom:12px">'+esc(resAviso)+'</div>' : '';
-}
-function resDiasDesde(ts){ return Math.floor((Date.now() - new Date(ts).getTime()) / 86400000); }
-function resPorProduto(){
-  const grupos = {};
-  resLinhas.forEach(l => { (grupos[l.codigo_pa] = grupos[l.codigo_pa] || { codigo:l.codigo_pa, produto:l.produto, linhas:[] }).linhas.push(l); });
-  Object.values(grupos).forEach(g => {
-    const p = resProdutos[g.codigo] || {};
-    g.estoque = Number(p.estoque||0); g.reservado = Number(p.reservado||0); g.disponivel = Number(p.disponivel||0);
-    g.excesso = Math.max(0, g.reservado - g.estoque); g.upc = Number(p.unidades_por_caixa) > 1 ? Number(p.unidades_por_caixa) : null; g.unidade = p.unidade || '';
-    g.demandas = [];
-    resDemandas.forEach(d => (d.freezer_demanda_itens || []).forEach(i => { if (i.codigo_pa === g.codigo) g.demandas.push({ d, qtd:Number(i.quantidade) }); }));
-    g.qtdDemanda = g.demandas.reduce((t,x) => t + x.qtd, 0);
-    g.antigas = g.linhas.filter(l => l.tipo === 'proposta' && resDiasDesde(l.criado_em) > 14).length;
-  });
-  return Object.values(grupos).sort((a,b) => (b.excesso - a.excesso) || (b.qtdDemanda - a.qtdDemanda) || a.produto.localeCompare(b.produto,'pt-BR'));
-}
-function resRenderStats(){
-  const grupos = resPorProduto();
-  const propostas = new Set(resLinhas.filter(l => l.tipo === 'proposta').map(l => l.visita_id)).size;
-  const antigas = resLinhas.filter(l => l.tipo === 'proposta' && l.editavel && resDiasDesde(l.criado_em) > 14).length;
-  const excesso = grupos.filter(g => g.excesso > 0).length;
-  $('resStats').innerHTML =
-    '<div class="stat"><div class="num">'+propostas+'</div><div class="lbl">Propostas com reserva</div></div>'+
-    '<div class="stat"><div class="num" style="color:'+(antigas?'#B8860B':'#2E7D32')+'">'+antigas+'</div><div class="lbl">Reservas +14 dias (podem ser remanejadas)</div></div>'+
-    '<div class="stat"><div class="num" style="color:'+(excesso?'#B43C3C':'#2E7D32')+'">'+excesso+'</div><div class="lbl">Produtos reservados acima do estoque</div></div>'+
-    '<div class="stat"><div class="num">'+resDemandas.length+'</div><div class="lbl">Demandas aguardando</div></div>';
-}
-function resRenderLista(){
-  const tokens = demNorm((($('resBusca')||{}).value) || '').split(/\s+/).filter(Boolean), busca = tokens.length > 0;
-  const resBate = (g, l) => { const t = demNorm([g.produto, l.cliente, l.rede, l.responsavel, l.status_venda, l.entrega_status].join(' ')); return tokens.every(x => t.includes(x)); };
-  const soDem = !!($('resSoDemanda')||{}).checked, soAnt = !!($('resSoAntigas')||{}).checked, soEx = !!($('resSoExcesso')||{}).checked;
-  const grupos = resPorProduto().filter(g =>
-    (!soDem || g.demandas.length) && (!soAnt || g.antigas) && (!soEx || g.excesso > 0) &&
-    (!busca || g.linhas.some(l => resBate(g, l))));
-  const el = $('resLista');
-  if (!grupos.length){ el.innerHTML = '<div class="empty">Nenhum produto com reserva neste filtro.</div>'; return; }
-  const fmtL = (g, l) => l.tipo === 'amostra' ? fmtDem(l.item_quantidade)+' '+esc(l.item_unidade||'') : fmtDem(l.item_quantidade)+' '+esc(l.item_unidade||'')+(l.item_unidade==='caixa' && g.upc ? ' <span style="color:var(--text-light)">('+fmtDem(l.quantidade_pa)+' un)</span>' : '');
-  el.innerHTML = grupos.map(g => {
-    const alerta = g.excesso > 0 ? '<span class="flag-pill" style="background:#FDEDEC;color:#B43C3C">⚠ reservado '+esc(demQtd(g.excesso, g.upc, g.unidade))+' acima do estoque</span>' : '';
-    const linhas = (busca ? g.linhas.filter(l => resBate(g, l)) : g.linhas).slice().sort((a,b) => (a.criado_em||'').localeCompare(b.criado_em||'')).map(l => {
-      const dias = resDiasDesde(l.criado_em);
-      const acoes = l.tipo === 'amostra' ? '<span class="hint" style="margin:0">'+esc(l.motivo_bloqueio||'')+'</span>'
-        : l.editavel ? '<button class="btn-outline btn btn-sm" onclick="resAbrir(\'liberar\',\''+l.reserva_id+'\')">Liberar</button> '+
-            '<button class="btn btn-sm" '+(g.demandas.length?'':'disabled style="opacity:.5;cursor:not-allowed" title="Nenhuma demanda aguardando este produto"')+' onclick="resAbrir(\'remanejar\',\''+l.reserva_id+'\')">Remanejar</button>'
-        : '<span class="hint" style="margin:0">🔒 '+esc(l.motivo_bloqueio||'bloqueada')+'</span>';
-      return '<tr>'+
-        '<td>'+(l.tipo==='amostra'?'🎁 Amostra — ':'')+'<strong>'+esc(l.cliente||'—')+'</strong>'+(l.rede?' <span style="color:var(--text-light);font-size:.76rem">('+esc(l.rede)+')</span>':'')+'<div style="font-size:.74rem;color:var(--text-light)">'+esc(l.responsavel||'')+'</div></td>'+
-        '<td>'+demDataBR(l.criado_em)+'<div style="font-size:.74rem;color:'+(dias>14?'#B8860B':'var(--text-light)')+'">há '+dias+' dia'+(dias===1?'':'s')+'</div></td>'+
-        '<td>'+esc(l.status_venda||'—')+(l.entrega_status?'<div style="font-size:.74rem;color:var(--text-light)">entrega: '+esc(l.entrega_status)+'</div>':'')+'</td>'+
-        '<td style="text-align:right">'+fmtL(g,l)+'</td><td style="white-space:nowrap">'+acoes+'</td></tr>';
-    }).join('');
-    const dem = g.demandas.length ? '<div style="margin:10px 0 4px;font-weight:600;font-size:.82rem">⏳ Demandas aguardando este produto ('+g.demandas.length+')</div>'+
-      '<ul style="margin:0 0 6px 18px;font-size:.8rem">'+g.demandas.map(x => '<li>'+esc(x.d.cliente)+' — '+esc(demQtd(x.qtd, g.upc, g.unidade))+(x.d.urgencia==='urgente'?' · 🔥 urgente':'')+(x.d.data_necessaria?' · até '+demDataBR(x.d.data_necessaria):'')+(x.d.freezer_id?'':' · <em>sem freezer vinculado</em>')+'</li>').join('')+'</ul>' : '';
-    return '<details style="border:1px solid var(--creme-dark);border-radius:8px;margin-bottom:8px;padding:8px 12px"'+((g.excesso>0 || busca)?' open':'')+'>'+
-      '<summary style="cursor:pointer;display:flex;gap:14px;flex-wrap:wrap;align-items:center"><strong style="min-width:220px">'+esc(g.produto)+'</strong>'+
-        '<span style="font-size:.8rem">Estoque <strong>'+esc(demQtd(g.estoque, g.upc, g.unidade))+'</strong></span>'+
-        '<span style="font-size:.8rem">Reservado <strong>'+esc(demQtd(g.reservado, g.upc, g.unidade))+'</strong></span>'+
-        '<span style="font-size:.8rem">Disponível <strong style="color:'+(g.disponivel>0?'#2E7D32':'#B43C3C')+'">'+esc(demQtd(g.disponivel, g.upc, g.unidade))+'</strong></span>'+
-        (g.qtdDemanda?'<span style="font-size:.8rem">Demanda aguardando <strong>'+esc(demQtd(g.qtdDemanda, g.upc, g.unidade))+'</strong></span>':'')+alerta+'</summary>'+
-      '<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Cliente</th><th>Proposta</th><th>Situação</th><th style="text-align:right">Reservado</th><th></th></tr></thead><tbody>'+linhas+'</tbody></table></div>'+dem+'</details>';
-  }).join('');
-}
-function resRenderHistorico(){
-  const el = $('resHistorico'); if (!el) return;
-  if (!resMov.length){ el.innerHTML = '<div class="empty">Nenhuma movimentação registrada ainda.</div>'; return; }
-  el.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Produto</th><th style="text-align:right">Quantidade</th><th>De → Para</th><th>Motivo</th></tr></thead><tbody>'+
-    resMov.map(m => '<tr><td>'+fmtDataHora(m.criado_em)+'</td><td>'+esc(m.usuario_nome||'—')+'</td><td>'+(m.tipo==='remanejar'?'Remanejou':'Liberou')+'</td><td>'+esc(m.produto_nome||m.codigo_pa)+'</td>'+
-      '<td style="text-align:right">'+fmtDem(m.quantidade_pa)+' un</td><td>'+esc(m.cliente_origem||'—')+(m.cliente_destino?' → <strong>'+esc(m.cliente_destino)+'</strong>':' → demanda de produção')+'</td><td>'+esc(m.motivo||'')+'</td></tr>').join('')+
-    '</tbody></table></div>';
-}
 
-function resAbrir(tipo, reservaId){
-  const l = resLinhas.find(x => x.reserva_id === reservaId); if (!l) return;
-  const g = resPorProduto().find(x => x.codigo === l.codigo_pa); if (!g) return;
-  resAcao = { tipo, l, g };
-  const caixa = l.item_unidade === 'caixa';
-  $('resTitulo').textContent = tipo === 'remanejar' ? 'Remanejar reserva' : 'Liberar reserva';
-  $('resMsg').className = 'msg'; $('resMsg').textContent = '';
-  $('resBtnOk').textContent = tipo === 'remanejar' ? 'Remanejar' : 'Liberar';
-  const opcoesDem = g.demandas.map((x,i) => '<option value="'+x.d.id+'"'+(x.d.freezer_id?'':' disabled')+'>'+esc(x.d.cliente)+' — '+esc(demQtd(x.qtd, g.upc, g.unidade))+(x.d.urgencia==='urgente'?' · urgente':'')+(x.d.freezer_id?'':' (sem freezer vinculado)')+'</option>').join('');
-  $('resCorpo').innerHTML =
-    '<p style="font-size:.86rem;margin:0 0 10px"><strong>'+esc(g.produto)+'</strong><br>Reserva da proposta de <strong>'+esc(l.cliente)+'</strong> ('+demDataBR(l.criado_em)+'): '+fmtDem(l.item_quantidade)+' '+esc(l.item_unidade)+(caixa && g.upc ? ' ('+fmtDem(l.quantidade_pa)+' un)' : '')+'</p>'+
-    (tipo === 'remanejar' ? '<div class="field" style="margin-bottom:10px"><label>Destinar a qual demanda?</label><select class="inp" id="resDestino" onchange="resSugerir()"><option value="">— escolha —</option>'+opcoesDem+'</select></div>' : '')+
-    '<div class="field" style="margin-bottom:10px;max-width:240px"><label>Quanto retirar desta proposta ('+(caixa?'caixas':esc(l.item_unidade||'un'))+')</label>'+
-      '<input class="inp" type="number" id="resQtd" min="'+(caixa?1:0.01)+'" max="'+l.item_quantidade+'" step="'+(caixa?1:'any')+'" value="'+l.item_quantidade+'"></div>'+
-    '<div id="resSugestao" class="hint" style="margin:-4px 0 10px"></div>'+
-    '<div class="field" style="margin-bottom:10px"><label>Motivo (obrigatório)</label><textarea class="inp" id="resMotivo" rows="2" placeholder="Ex: prioridade para cliente urgente; proposta parada há semanas…"></textarea></div>'+
-    (tipo === 'liberar' ? '<label style="font-size:.84rem;display:flex;gap:6px;align-items:flex-start"><input type="checkbox" id="resCriarDem" checked style="margin-top:3px"> Criar uma demanda de produção para <strong>&nbsp;'+esc(l.cliente)+'&nbsp;</strong> com a quantidade liberada</label>'
-                       : '<p class="hint" style="margin:0">A proposta de <strong>'+esc(l.cliente)+'</strong> é reduzida e ele recebe uma demanda de produção com a quantidade retirada. A demanda escolhida vira proposta; se faltar estoque para algum item dela, <strong>nada é alterado</strong>.</p>');
-  $('modalReserva').classList.add('show');
-}
-function resSugerir(){
-  if (!resAcao || resAcao.tipo !== 'remanejar') return;
-  const { l, g } = resAcao, id = ($('resDestino')||{}).value, el = $('resSugestao');
-  const x = g.demandas.find(y => y.d.id === id);
-  if (!x){ el.textContent = ''; return; }
-  const upcItem = l.item_unidade === 'caixa' && g.upc ? g.upc : 1;
-  const faltaPa = Math.max(0, x.qtd - Math.max(0, g.disponivel));
-  const sug = Math.min(Number(l.item_quantidade), Math.max(1, Math.ceil(faltaPa / upcItem)));
-  $('resQtd').value = sug;
-  el.textContent = faltaPa > 0 ? 'Sugestão: retirar '+fmtDem(sug)+' '+l.item_unidade+' (a demanda precisa de '+demQtd(x.qtd, g.upc, g.unidade)+' e hoje há '+demQtd(Math.max(0,g.disponivel), g.upc, g.unidade)+' disponível).' : 'Já há estoque disponível para esta demanda; basta transformá-la em proposta na aba Demandas.';
-}
-async function resConfirmar(){
-  if (!resAcao) return;
-  const { tipo, l } = resAcao;
-  const qtd = Number($('resQtd').value), motivo = $('resMotivo').value.trim();
-  if (!(qtd > 0)){ showMsg('resMsg','Informe a quantidade a retirar.','err'); return; }
-  if (!motivo){ showMsg('resMsg','Informe o motivo.','err'); return; }
-  let args, fn;
-  if (tipo === 'remanejar'){
-    const dem = $('resDestino').value;
-    if (!dem){ showMsg('resMsg','Escolha a demanda de destino.','err'); return; }
-    fn = 'reserva_remanejar'; args = { p_visita_item_id: l.visita_item_id, p_qtd_item: qtd, p_demanda_id: dem, p_motivo: motivo };
-  } else {
-    fn = 'reserva_liberar'; args = { p_visita_item_id: l.visita_item_id, p_qtd_item: qtd, p_motivo: motivo, p_criar_demanda: $('resCriarDem').checked };
-  }
-  if (!confirm((tipo === 'remanejar' ? 'Remanejar ' : 'Liberar ')+fmtDem(qtd)+' '+l.item_unidade+' da proposta de "'+l.cliente+'"?\n\nA proposta dele será reduzida.')) return;
-  const btn = $('resBtnOk'); btn.disabled = true;
-  const { data, error } = await sb.rpc(fn, args);
-  btn.disabled = false;
-  if (error){ showMsg('resMsg', error.message, 'err'); return; }
-  fecharModal('modalReserva');
-  resAviso = tipo === 'remanejar' ? 'Reserva remanejada: a demanda de destino virou proposta e o cliente original recebeu uma demanda de produção.' : 'Reserva liberada'+(data && data.demanda_id ? ' e demanda de produção criada para o cliente original.' : '.');
-  await renderReservas();
-  setTimeout(() => { resAviso = ''; }, 100);
-}
 
 // ===================== NOVA VISITA =====================
 
