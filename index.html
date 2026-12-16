@@ -153,7 +153,7 @@
   <div class="tab" id="tabPrecificacaoFreezers" data-tab="precificacao" onclick="mudarTab('precificacao')">💲 Precificação</div>
   <div class="tab" id="tabVisita" data-tab="visita" onclick="mudarTab('visita')">📝 Nova Visita</div>
   <div class="tab" id="tabPedidos" data-tab="pedidos" onclick="mudarTab('pedidos')">📦 Pedidos</div>
-  <div class="tab" id="tabDemandas" data-tab="demandas" onclick="mudarTab('demandas')">📋 Demandas</div>
+  <div class="tab" id="tabDemandas" data-tab="demandas" onclick="mudarTab('demandas')">🏭 Produção</div>
   <div class="tab" id="tabAmostras" data-tab="amostras" onclick="mudarTab('amostras')">🎁 Amostras</div>
   <div class="tab" id="tabHistorico" data-tab="historico" onclick="mudarTab('historico')">📋 Histórico</div>
   <div class="tab" id="tabRentabilidade" data-tab="rentabilidade" onclick="mudarTab('rentabilidade')">📊 Reposição</div>
@@ -163,7 +163,7 @@
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
   <div class="tab" id="tabAging" data-tab="aging" onclick="mudarTab('aging')">⏳ Aging de Clientes</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-2</div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-3</div>
 </nav>
 
 <main id="mainContent"><div class="loading">Carregando…</div></main>
@@ -172,6 +172,28 @@
 
 <div class="modal-overlay" id="modalAging">
   <div class="modal" style="max-width:820px" id="modalAgingConteudo"></div>
+</div>
+
+<div class="modal-overlay" id="modalPedFila">
+  <div class="modal" style="max-width:820px">
+    <h3 id="demFormTitulo">📋 Novo pedido para a fila de produção</h3>
+    <p class="hint" style="margin-top:0">Registre o que o cliente precisa, <strong>mesmo que não haja estoque</strong>. O pedido não bloqueia estoque; a fábrica usa a fila para decidir o que produzir.</p>
+    <div class="row" style="gap:12px">
+      <div class="field" style="flex:2;min-width:240px"><label>Cliente ou freezer</label><input class="inp" id="demCliente" list="demFreezersList" placeholder="Digite para buscar um cliente ou escreva o nome"></div>
+      <div class="field" style="flex:1;min-width:150px"><label>Precisa até</label><input class="inp" type="date" id="demData"></div>
+      <div class="field" style="flex:1;min-width:130px"><label>Urgência</label><select class="inp" id="demUrg"><option value="normal">Normal</option><option value="urgente">🔥 Urgente</option></select></div>
+      <div class="field" style="flex:1;min-width:200px"><label>Tabela de preço</label><select class="inp" id="demTabela"></select></div>
+    </div>
+    <datalist id="demFreezersList"></datalist>
+    <div id="demItensForm"></div>
+    <div class="field" style="margin-top:8px"><label>Observação (opcional)</label><textarea class="inp" id="demObs" rows="2" placeholder="Ex: pedido fixo semanal, cliente sem o produto desde o incêndio…"></textarea></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn-outline btn btn-sm" onclick="demAddItem()">+ Adicionar produto</button>
+      <button class="btn btn-sm" id="demBtnEnviar" onclick="demEnviar()">Registrar pedido</button>
+      <button class="btn-outline btn btn-sm" id="demBtnCancelarEdicao" onclick="fecharModal('modalPedFila')">Cancelar</button>
+    </div>
+    <div id="demMsg" class="msg"></div>
+  </div>
 </div>
 
 <div class="modal-overlay" id="modalPat">
@@ -477,7 +499,7 @@ async function verificarAcessoEIniciar(){
   souRepositor = perfil.freezers_repositor === true;
   souDemandasApenas = perfil.freezers_demandas === true && !souBackoffice && !souRepositor;
   if (souDemandasApenas){
-    document.querySelectorAll('.tab').forEach(t => { if (t.dataset.tab !== 'demandas') t.style.display = 'none'; });
+    document.querySelectorAll('.tab').forEach(t => { if (t.dataset.tab !== 'demandas' && t.dataset.tab !== 'pedidos') t.style.display = 'none'; });
   }
 
   if (!souBackoffice) {
@@ -485,6 +507,7 @@ async function verificarAcessoEIniciar(){
     $('tabFreezers').textContent = '🧊 Meus Freezers';
     $('tabPrecificacaoFreezers').style.display = 'none';
     $('tabPatrimonio').style.display = 'none';
+    if (!souDemandasApenas) $('tabDemandas').style.display = 'none';
     if (!souRepositor) {
       $('tabPainel').style.display = 'none';
       $('tabVendasDia').style.display = 'none';
@@ -497,7 +520,7 @@ async function verificarAcessoEIniciar(){
 
   $('carregandoOverlay').style.display = 'none';
   $('appRoot').style.display = 'block';
-  await mudarTab(souDemandasApenas ? 'demandas' : 'freezers');
+  await mudarTab(souDemandasApenas ? 'pedidos' : 'freezers');
 }
 
 function toggleSidebar(force){
@@ -508,7 +531,7 @@ function toggleSidebar(force){
 }
 
 async function mudarTab(tab){
-  if (souDemandasApenas && tab !== 'demandas') tab = 'demandas';
+  if (souDemandasApenas && tab !== 'demandas' && tab !== 'pedidos') tab = 'pedidos';
   currentTab = tab;
   toggleSidebar(false);
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
@@ -1133,16 +1156,19 @@ const PED_ESTAGIO = {
 let pedLista = [], pedFiltro = 'abertos', pedAberto = {}, pedFreezers = [];
 
 async function pedCarregar(){
-  const [prodR, demR, visR, fzs] = await Promise.all([
+  const [prodR, demR, visR, fzs, opR] = await Promise.all([
     sb.rpc('freezer_estoque_disponivel_painel'),
     sb.from('freezer_demandas').select('*, freezer_demanda_itens(*)').order('criado_em', { ascending:false }).limit(300),
     sb.from('freezer_visitas').select('id,freezer_id,data_visita,status_venda,numero_nota,valor_liquido,data_envio,repositor_nome,observacoes').eq('pedido_tirado', true).order('data_visita', { ascending:false }).limit(250),
     carregarFreezers(),
+    sb.rpc('freezer_demanda_opcoes'),
   ]);
   if (demR.error) throw demR.error;
+  demFreezers = (opR.data && opR.data.freezers) || [];
+  demTabelas = (opR.data && opR.data.tabelas) || [];
   if (visR.error) throw visR.error;
   pedFreezers = fzs || [];
-  demProdutos = (prodR.data || []);
+  demProdutos = (prodR.data || []).slice().sort((a,b) => (a.produto||'').localeCompare(b.produto||'','pt-BR'));
   const dems = demR.data || [], vis = visR.data || [];
   const visIds = vis.map(v => v.id);
   const itens = {}, entregas = {};
@@ -1195,7 +1221,7 @@ async function renderPedidos(){
     '<div class="card">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'+
         '<h2 style="margin:0">📦 Pedidos</h2>'+
-        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="mudarTab(\'visita\')">+ Novo pedido (visita)</button><button class="btn-outline btn btn-sm" onclick="mudarTab(\'demandas\')">+ Pedido para a fila de produção</button></div>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" onclick="mudarTab(\'visita\')">+ Novo pedido (visita)</button><button class="btn-outline btn btn-sm" onclick="pedNovoFila()">+ Pedido para a fila de produção</button></div>'+
       '</div>'+
       '<p class="hint" style="margin-top:6px">Todos os pedidos num só lugar. <strong>Pedido não bloqueia estoque</strong> — a baixa só acontece quando a Logística confirma o envio. Clique no cartão para ver os itens e as ações.</p>'+
       '<div id="pedChips" style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0"></div>'+
@@ -1264,10 +1290,23 @@ function pedCorpo(p){
     (b.length ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+b.join('')+'</div>' : '');
 }
 
-async function pedEditarDemanda(id){
-  await mudarTab('demandas');
-  demIniciarEdicao(id);
+function demPrepararForm(){
+  $('demFreezersList').innerHTML = demFreezers.map(f => '<option value="'+esc((f.codigo_cliente?'['+f.codigo_cliente+'] ':'')+f.ponto_venda)+'"></option>').join('');
+  $('demTabela').innerHTML = '<option value="">Automática (tabela do cliente ou a padrão)</option>'+demTabelas.map(t => '<option value="'+t.id+'">'+esc(t.nome)+(t.padrao?' (padrão)':'')+'</option>').join('');
 }
+function pedNovoFila(){
+  demPrepararForm();
+  demEditandoId = null; demEditOriginal = null;
+  demItensForm = [{ codigo_pa:'', quantidade:1 }];
+  ['demCliente','demData','demObs'].forEach(i => $(i).value = '');
+  $('demUrg').value = 'normal'; $('demTabela').value = '';
+  $('demFormTitulo').textContent = '📋 Novo pedido para a fila de produção';
+  $('demBtnEnviar').textContent = 'Registrar pedido';
+  showMsg('demMsg','','');
+  demRenderItensForm();
+  $('modalPedFila').classList.add('show');
+}
+function pedEditarDemanda(id){ demIniciarEdicao(id); }
 async function pedDemStatus(id, status){
   if (status === 'cancelada' && !confirm('Cancelar este pedido?')) return;
   const { error } = await sb.rpc('atualizar_status_demanda', { p_id:id, p_status:status });
@@ -1475,7 +1514,7 @@ async function renderDemandas(){
   demLista = listR.data || [];
   demFreezers = (opR.data && opR.data.freezers) || [];
   demTabelas = (opR.data && opR.data.tabelas) || [];
-  demSubTab = 'minhas';
+  demSubTab = 'consolidado';
   // preço de venda de cada item (mesma regra da proposta); se falhar, a lista aparece sem preços
   demValores = {}; demTabelaNome = {};
   if (demLista.length){
@@ -1485,55 +1524,15 @@ async function renderDemandas(){
 
   $('mainContent').innerHTML =
     '<div id="demResumo"></div>'+
-    ((souBackoffice || souDemandasApenas) ?
-      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
-        '<button class="btn btn-sm" id="demBtnMinhas" onclick="demMudarSubTab(\'minhas\')">📝 Registrar e acompanhar</button>'+
-        '<button class="btn btn-outline btn-sm" id="demBtnCons" onclick="demMudarSubTab(\'consolidado\')">🏭 Consolidado para a produção</button>'+
-        '<button class="btn btn-outline btn-sm" id="demBtnRup" onclick="demMudarSubTab(\'ruptura\')">⚠️ Ruptura</button>'+
-      '</div>' : '')+
-    '<div id="demPainelMinhas">'+
-      '<div class="card">'+
-        '<h2 style="margin:0 0 4px" id="demFormTitulo">📋 Registrar demanda de produção</h2>'+
-        '<p class="hint" style="margin-top:0">Registre o que o cliente precisa, <strong>mesmo que não haja estoque</strong>. A fábrica usa essas demandas para decidir o que produzir.</p>'+
-        '<div class="row" style="gap:12px">'+
-          '<div class="field" style="flex:2;min-width:240px"><label>Cliente ou freezer</label><input class="inp" id="demCliente" list="demFreezersList" placeholder="Digite para buscar um freezer ou escreva o nome do cliente"></div>'+
-          '<div class="field" style="flex:1;min-width:150px"><label>Precisa até</label><input class="inp" type="date" id="demData"></div>'+
-          '<div class="field" style="flex:1;min-width:130px"><label>Urgência</label><select class="inp" id="demUrg"><option value="normal">Normal</option><option value="urgente">🔥 Urgente</option></select></div>'+
-          '<div class="field" style="flex:1;min-width:200px"><label>Tabela de preço</label><select class="inp" id="demTabela"><option value="">Automática (tabela do freezer ou a padrão)</option>'+
-            demTabelas.map(t => '<option value="'+t.id+'">'+esc(t.nome)+(t.padrao?' (padrão)':'')+'</option>').join('')+'</select></div>'+
-        '</div>'+
-        '<datalist id="demFreezersList">'+demFreezers.map(f => '<option value="'+esc((f.codigo_cliente?'['+f.codigo_cliente+'] ':'')+f.ponto_venda)+'"></option>').join('')+'</datalist>'+
-        '<div id="demItensForm"></div>'+
-        '<div class="field" style="margin-top:8px"><label>Observação (opcional)</label><textarea class="inp" id="demObs" rows="2" placeholder="Ex: cliente ficou sem o produto desde o incêndio, pedido fixo semanal…"></textarea></div>'+
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+
-          '<button class="btn-outline btn btn-sm" onclick="demAddItem()">+ Adicionar produto</button>'+
-          '<button class="btn btn-sm" id="demBtnEnviar" onclick="demEnviar()">Registrar demanda</button>'+
-          '<button class="btn-outline btn btn-sm" id="demBtnCancelarEdicao" style="display:none" onclick="renderDemandas()">Cancelar edição</button>'+
-        '</div>'+
-        '<div id="demMsg" class="msg"></div>'+
-      '</div>'+
-      '<div class="card">'+
-        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
-          '<h2 style="margin:0">Demandas registradas</h2>'+
-          '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
-            '<input class="inp" id="demBusca" placeholder="Buscar cliente, código, cidade, produto…" style="min-width:250px" oninput="demRenderLista()">'+
-            '<select class="inp" id="demVisaoSel" style="max-width:170px" onchange="demVisao=this.value;demRenderLista()"><option value="lista">Lista de demandas</option><option value="cliente">Por cliente</option></select>'+
-            '<select class="inp" id="demFiltro" style="max-width:230px" onchange="demFiltroStatus=this.value;demRenderLista()">'+
-              '<option value="abertas">Em aberto (abertas / em produção)</option><option value="aberta">Abertas</option><option value="em_producao">Em produção</option>'+
-              '<option value="atendida">Atendidas</option><option value="cancelada">Canceladas</option><option value="todas">Todas</option>'+
-            '</select>'+
-          '</div>'+
-        '</div>'+
-        ((souBackoffice || souDemandasApenas) ? '' : '<p class="hint">Mostrando só as suas demandas.</p>')+
-        '<div id="demLista" style="margin-top:10px"></div>'+
-      '</div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">'+
+      '<button class="btn btn-sm" id="demBtnCons" onclick="demMudarSubTab(\'consolidado\')">🏭 O que produzir</button>'+
+      '<button class="btn btn-outline btn-sm" id="demBtnRup" onclick="demMudarSubTab(\'ruptura\')">⚠️ Ruptura</button>'+
+      '<button class="btn btn-outline btn-sm" onclick="mudarTab(\'pedidos\')">📦 Ver pedidos</button>'+
     '</div>'+
     '<div id="demPainelCons" style="display:none"></div>'+
     '<div id="demPainelRup" style="display:none"></div>';
-  $('demFiltro').value = demFiltroStatus; $('demVisaoSel').value = demVisao;
   demRenderResumo();
-  demRenderItensForm();
-  demRenderLista();
+  await demMudarSubTab('consolidado');
 }
 
 // ----- Visão geral: totais de demandas -----
@@ -1580,10 +1579,8 @@ function demRenderResumo(){
 
 async function demMudarSubTab(tab){
   demSubTab = tab;
-  $('demPainelMinhas').style.display = tab === 'minhas' ? '' : 'none';
   $('demPainelCons').style.display = tab === 'consolidado' ? '' : 'none';
   $('demPainelRup').style.display = tab === 'ruptura' ? '' : 'none';
-  $('demBtnMinhas').classList.toggle('btn-outline', tab !== 'minhas');
   $('demBtnCons').classList.toggle('btn-outline', tab !== 'consolidado');
   $('demBtnRup').classList.toggle('btn-outline', tab !== 'ruptura');
   if (tab === 'consolidado') await demCarregarConsolidado();
@@ -1630,10 +1627,10 @@ async function demEnviar(){
         p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_tabela_preco_id: $('demTabela').value || null })
     : await sb.rpc('registrar_demanda', { p_cliente: cliente, p_freezer_id: fzId, p_data_necessaria: $('demData').value || null,
         p_urgencia: $('demUrg').value, p_observacao: $('demObs').value.trim() || null, p_itens: itens, p_origem: 'manual', p_tabela_preco_id: $('demTabela').value || null });
-  btn.disabled = false; btn.textContent = editando ? 'Salvar alterações' : 'Registrar demanda';
+  btn.disabled = false; btn.textContent = editando ? 'Salvar alterações' : 'Registrar pedido';
   if (error){ showMsg('demMsg','Erro: '+error.message,'err'); return; }
-  await renderDemandas();
-  showMsg('demMsg', editando ? 'Demanda atualizada.' : 'Demanda registrada! A fábrica já consegue ver no consolidado.', 'ok');
+  fecharModal('modalPedFila');
+  if (currentTab === 'pedidos') await renderPedidos(); else await renderDemandas();
 }
 
 // ---- identificação do cliente, busca e visão por cliente ----
@@ -1756,6 +1753,7 @@ function demRenderLista(){
 function demIniciarEdicao(id){
   const d = demLista.find(x => x.id === id);
   if (!d) return;
+  demPrepararForm();
   demEditandoId = id; demEditOriginal = { cliente: d.cliente, freezer_id: d.freezer_id || null };
   const fz = d.freezer_id ? demFreezers.find(f => f.id === d.freezer_id) : null;
   $('demCliente').value = fz ? ((fz.codigo_cliente ? '['+fz.codigo_cliente+'] ' : '')+fz.ponto_venda) : d.cliente;
@@ -1767,11 +1765,10 @@ function demIniciarEdicao(id){
     return { codigo_pa: i.codigo_pa, quantidade: Number(i.quantidade) / upc };
   });
   demRenderItensForm();
-  $('demFormTitulo').textContent = '✏️ Editando demanda — '+d.cliente;
+  $('demFormTitulo').textContent = '✏️ Editando pedido — '+d.cliente;
   $('demBtnEnviar').textContent = 'Salvar alterações';
-  $('demBtnCancelarEdicao').style.display = '';
   showMsg('demMsg', '', '');
-  $('demCliente').scrollIntoView({ behavior:'smooth', block:'center' });
+  $('modalPedFila').classList.add('show');
 }
 
 async function demConverter(id){
