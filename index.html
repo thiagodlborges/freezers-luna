@@ -149,6 +149,7 @@
 <div class="app-layout">
 <nav class="tabs" id="sidebarNav">
   <div class="tab active" id="tabFreezers" data-tab="freezers" onclick="mudarTab('freezers')">🧊 Freezers</div>
+  <div class="tab" id="tabPatrimonio" data-tab="patrimonio" onclick="mudarTab('patrimonio')">🏷️ Patrimônio</div>
   <div class="tab" id="tabPrecificacaoFreezers" data-tab="precificacao" onclick="mudarTab('precificacao')">💲 Precificação</div>
   <div class="tab" id="tabVisita" data-tab="visita" onclick="mudarTab('visita')">📝 Nova Visita</div>
   <div class="tab" id="tabDemandas" data-tab="demandas" onclick="mudarTab('demandas')">📋 Demandas</div>
@@ -162,7 +163,7 @@
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
   <div class="tab" id="tabAging" data-tab="aging" onclick="mudarTab('aging')">⏳ Aging de Clientes</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.15-2</div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-1</div>
 </nav>
 
 <main id="mainContent"><div class="loading">Carregando…</div></main>
@@ -171,6 +172,38 @@
 
 <div class="modal-overlay" id="modalAging">
   <div class="modal" style="max-width:820px" id="modalAgingConteudo"></div>
+</div>
+
+<div class="modal-overlay" id="modalPat">
+  <div class="modal">
+    <h3 id="mpTitulo">Novo freezer (patrimônio)</h3>
+    <input type="hidden" id="mpId">
+    <div class="row">
+      <div class="field" style="flex:1"><label>Nº de patrimônio</label><input class="inp" id="mpNumero" placeholder="Ex: 000206"></div>
+      <div class="field" style="flex:1"><label>Modelo</label><input class="inp" id="mpModelo" placeholder="Ex: Vertical 300L"></div>
+    </div>
+    <div class="row">
+      <div class="field" style="flex:1"><label>Adesivação</label><select class="inp" id="mpAdesivacao"><option value="">— não definida —</option><option>Yeez</option><option>Luna</option></select></div>
+      <div class="field" style="flex:1" id="mpSitWrap"><label>Condição</label><select class="inp" id="mpSituacao"><option value="alocado">Em uso / disponível</option><option value="manutencao">Em manutenção</option><option value="baixado">Baixado (descartado)</option></select></div>
+    </div>
+    <div class="field"><label>Observações</label><textarea class="inp" id="mpObs" rows="2"></textarea></div>
+    <div id="mpMsg" class="msg"></div>
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn-outline btn" onclick="fecharModal('modalPat')">Cancelar</button><button class="btn" onclick="salvarPatrimonio()">Salvar</button></div>
+  </div>
+</div>
+<div class="modal-overlay" id="modalPatMov">
+  <div class="modal">
+    <h3 id="mmTitulo">Movimentar freezer</h3>
+    <input type="hidden" id="mmId">
+    <p class="hint" id="mmAtual"></p>
+    <div class="field"><label>Destino</label><select class="inp" id="mmDestino"></select></div>
+    <div class="row">
+      <div class="field" style="flex:1"><label>Data da movimentação</label><input class="inp" type="date" id="mmData"></div>
+      <div class="field" style="flex:2"><label>Motivo (opcional)</label><input class="inp" id="mmMotivo" placeholder="Ex: troca de ponto, retirada por inadimplência…"></div>
+    </div>
+    <div id="mmMsg" class="msg"></div>
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn-outline btn" onclick="fecharModal('modalPatMov')">Cancelar</button><button class="btn" onclick="confirmarMovPatrimonio()">Confirmar</button></div>
+  </div>
 </div>
 
 <div class="modal-overlay" id="modalFreezer">
@@ -187,7 +220,7 @@
     </div>
     <div class="row">
       <div class="field" style="flex:1"><label>Código do cliente</label><input class="inp" id="mfCodigoCliente"></div>
-      <div class="field" style="flex:1"><label>Nº de patrimônio (equipamento)</label><input class="inp" id="mfNumeroPatrimonio"></div>
+      <div class="field" style="display:none"><input class="inp" id="mfNumeroPatrimonio"></div>
       <div class="field" style="flex:1"><label>Rede (opcional)</label><input class="inp" id="mfRede"></div>
     </div>
     <div class="row">
@@ -451,6 +484,7 @@ async function verificarAcessoEIniciar(){
     // Repositor puro: sem tela de cadastro de freezer, só a própria operação.
     $('tabFreezers').textContent = '🧊 Meus Freezers';
     $('tabPrecificacaoFreezers').style.display = 'none';
+    $('tabPatrimonio').style.display = 'none';
     $('tabReservas').style.display = 'none';
     if (!souRepositor) {
       $('tabPainel').style.display = 'none';
@@ -493,6 +527,7 @@ async function mudarTab(tab){
   else if (tab === 'amostras') await renderAmostras();
   else if (tab === 'demandas') await renderDemandas();
   else if (tab === 'reservas') await renderReservas();
+  else if (tab === 'patrimonio') await renderPatrimonio();
 }
 
 // ===================== FREEZERS =====================
@@ -505,13 +540,13 @@ async function carregarFreezers(){
 
 async function renderFreezers(){
   $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
-  const freezers = await carregarFreezers();
+  await Promise.all([carregarFreezers(), carregarPatrimonios()]);
 
   const podeCadastrar = souBackoffice || souRepositor;
-  const botaoNovo = podeCadastrar ? '<button class="btn" onclick="abrirModalFreezer()">+ Novo Freezer</button>' : '';
+  const botaoNovo = podeCadastrar ? '<button class="btn" onclick="abrirModalFreezer()">+ Novo cliente</button>' : '';
 
   $('mainContent').innerHTML = '<div class="card"><h2>'+(souBackoffice?'Freezers':'Minha Carteira')+'</h2>'+botaoNovo+
-    '<div class="field" style="margin-top:14px"><input class="inp" type="text" id="freezerBusca" placeholder="Buscar por nome, código, rede ou cidade…" oninput="renderFreezersLista()"></div>'+
+    '<div class="field" style="margin-top:14px"><input class="inp" type="text" id="freezerBusca" placeholder="Buscar por cliente, código, patrimônio, rede ou cidade…" oninput="renderFreezersLista()"></div>'+
     '<div id="freezersListaWrap" style="margin-top:10px"></div></div>';
 
   renderFreezersLista();
@@ -540,28 +575,184 @@ async function renderPrecificacaoFreezers(){
   await renderTabelasPreco();
 }
 
+let patrimoniosCache = [];
+async function carregarPatrimonios(){
+  const { data } = await sb.from('freezer_patrimonio').select('*').order('numero_patrimonio', { nullsFirst:false });
+  patrimoniosCache = data || [];
+  return patrimoniosCache;
+}
+function patRotulo(p){
+  return (p.numero_patrimonio ? '#'+esc(p.numero_patrimonio) : '<i>sem nº</i>')+
+    (p.modelo ? ' · '+esc(p.modelo) : '')+(p.adesivacao ? ' · '+esc(p.adesivacao) : '');
+}
+const PAT_SIT = { estoque:['Em estoque','#EEE9F4','#5B3F86'], alocado:['Alocado','#E8F8F0','#27AE60'], manutencao:['Em manutenção','#FDF3E3','#B8791A'], baixado:['Baixado','#EEE','#777'] };
+function patBadge(sit){ const x = PAT_SIT[sit] || [sit,'#EEE','#777']; return '<span class="badge" style="background:'+x[1]+';color:'+x[2]+'">'+x[0]+'</span>'; }
+
 function renderFreezersLista(){
   const podeCadastrar = souBackoffice || souRepositor;
   const termo = ($('freezerBusca').value || '').toLowerCase().trim();
-  const freezers = termo
-    ? freezersCache.filter(f => (f.ponto_venda+' '+f.codigo+' '+(f.rede||'')+' '+(f.cidade||'')+' '+(f.observacoes||'')).toLowerCase().includes(termo))
-    : freezersCache;
+  const patPorPonto = {};
+  patrimoniosCache.forEach(p => { if (p.ponto_atual_id) (patPorPonto[p.ponto_atual_id] = patPorPonto[p.ponto_atual_id] || []).push(p); });
+  const textoPonto = f => (f.ponto_venda+' '+f.codigo+' '+(f.codigo_cliente||'')+' '+(f.nome_fantasia||'')+' '+(f.razao_social||'')+' '+(f.rede||'')+' '+(f.cidade||'')+' '+(f.endereco||'')+' '+(f.observacoes||'')+' '+
+    (patPorPonto[f.id]||[]).map(p => (p.numero_patrimonio||'')+' '+(p.modelo||'')+' '+(p.adesivacao||'')).join(' ')).toLowerCase();
 
-  const lista = freezers.length ? freezers.map(f => (
-    '<div class="freezer-card">'+
-      '<div>'+
-        '<div class="fnome">'+esc(f.ponto_venda)+(f.rede?' <span style="font-size:.75rem;color:var(--text-light)">— '+esc(f.rede)+'</span>':'')+'</div>'+
-        '<div class="fdet">Código '+esc(f.codigo)+' · '+esc(f.cidade||'—')+' · Repositor: '+esc(f.repositor_nome||'—')+'</div>'+
-        '<div style="margin-top:6px">'+badgeStatus(f.status)+'</div>'+
-      '</div>'+
-      '<div class="facoes">'+
-        '<button class="btn btn-sm" onclick="irParaVisita(\''+f.id+'\')">📝 Nova visita</button>'+
-        (podeCadastrar ? '<button class="btn-outline btn btn-sm" onclick="abrirModalFreezer(\''+f.id+'\')">Editar</button>' : '')+
-      '</div>'+
-    '</div>'
-  )).join('') : '<div class="empty">'+(termo ? 'Nenhum freezer encontrado pra "'+esc(termo)+'".' : (souBackoffice ? 'Nenhum freezer cadastrado ainda.' : 'Você ainda não tem freezers na carteira.'))+'</div>';
+  const grupos = new Map();
+  freezersCache.forEach(f => {
+    const k = f.codigo_cliente ? 'c:'+f.codigo_cliente : 'i:'+f.id;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(f);
+  });
+  let lista = [...grupos.values()];
+  if (termo) lista = lista.filter(g => g.some(f => textoPonto(f).includes(termo)));
 
-  $('freezersListaWrap').innerHTML = lista;
+  const html = lista.length ? lista.map(g => {
+    const f0 = g[0];
+    const nomeCli = f0.nome_fantasia || f0.razao_social || f0.ponto_venda;
+    const nFz = g.reduce((a,f) => a + (patPorPonto[f.id]||[]).length, 0);
+    const pontos = g.map(f => {
+      const pats = patPorPonto[f.id] || [];
+      return '<div style="border-top:1px solid var(--border,#eee);padding:8px 0;display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap">'+
+        '<div style="min-width:220px;flex:1">'+
+          '<div style="font-weight:600;font-size:.86rem">'+esc(f.ponto_venda)+(f.numero_loja?' · loja '+esc(f.numero_loja):'')+(f.rede?' <span style="font-weight:400;font-size:.75rem;color:var(--text-light)">— '+esc(f.rede)+'</span>':'')+'</div>'+
+          '<div class="fdet">'+esc(f.endereco||'sem endereço')+' · '+esc(f.cidade||'—')+' · Repositor: '+esc(f.repositor_nome||'—')+'</div>'+
+          '<div style="margin-top:5px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'+badgeStatus(f.status)+
+            (pats.length ? pats.map(p => '<span class="badge" style="background:#EAF1FB;color:#2B5EA7">🧊 '+patRotulo(p)+'</span>').join('') : '<span style="font-size:.72rem;color:var(--text-light)">nenhum freezer alocado</span>')+
+          '</div>'+
+        '</div>'+
+        '<div class="facoes">'+
+          '<button class="btn btn-sm" onclick="irParaVisita(\''+f.id+'\')">📝 Nova visita</button>'+
+          (podeCadastrar ? '<button class="btn-outline btn btn-sm" onclick="abrirModalFreezer(\''+f.id+'\')">Editar</button>' : '')+
+          (souBackoffice ? '<button class="btn-outline btn btn-sm" onclick="patAlocarNoPonto(\''+f.id+'\')">+ Freezer</button>' : '')+
+        '</div>'+
+      '</div>';
+    }).join('');
+    return '<div class="freezer-card" style="display:block">'+
+      '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:flex-start">'+
+        '<div><div class="fnome">'+esc(nomeCli)+'</div>'+
+        '<div class="fdet">'+(f0.codigo_cliente ? 'Cód. cliente '+esc(f0.codigo_cliente) : '<span style="color:#B8791A">sem código de cliente</span>')+' · '+g.length+' endereço'+(g.length>1?'s':'')+' · '+nFz+' freezer'+(nFz===1?'':'s')+'</div></div>'+
+        (podeCadastrar ? '<button class="btn-outline btn btn-sm" onclick="abrirModalFreezer(null,\''+f0.id+'\')">+ Endereço</button>' : '')+
+      '</div>'+pontos+
+    '</div>';
+  }).join('') : '<div class="empty">'+(termo ? 'Nenhum cliente encontrado pra "'+esc(termo)+'".' : (souBackoffice ? 'Nenhum cliente cadastrado ainda.' : 'Você ainda não tem clientes na carteira.'))+'</div>';
+
+  $('freezersListaWrap').innerHTML = html;
+}
+
+// ===================== PATRIMÔNIO =====================
+let patFiltro = { sit:'', ades:'', busca:'' };
+async function renderPatrimonio(){
+  $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
+  await Promise.all([carregarFreezers(), carregarPatrimonios()]);
+  const c = sit => patrimoniosCache.filter(p => p.situacao === sit).length;
+  $('mainContent').innerHTML =
+    '<div class="card">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">'+
+        '<h2 style="margin:0">Controle de patrimônio</h2>'+
+        '<button class="btn btn-sm" onclick="abrirModalPat()">+ Novo freezer</button>'+
+      '</div>'+
+      '<p class="hint" style="margin-top:6px">Inventário dos freezers: nº de patrimônio, modelo, adesivação e onde cada um está. Todo movimento (para um cliente, de volta ao estoque ou entre clientes) fica no histórico do freezer.</p>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">'+
+        [['estoque','Em estoque'],['alocado','Alocados'],['manutencao','Em manutenção'],['baixado','Baixados']].map(([k,l]) =>
+          '<div class="card" style="margin:0;padding:8px 14px;min-width:110px"><div style="font-size:1.2rem;font-weight:700">'+c(k)+'</div><div style="font-size:.72rem;color:var(--text-light)">'+l+'</div></div>').join('')+
+        '<div class="card" style="margin:0;padding:8px 14px;min-width:110px"><div style="font-size:1.2rem;font-weight:700">'+patrimoniosCache.filter(p=>!p.numero_patrimonio).length+'</div><div style="font-size:.72rem;color:var(--text-light)">Sem nº de patrimônio</div></div>'+
+      '</div>'+
+      '<div class="row" style="gap:8px">'+
+        '<div class="field" style="flex:2"><input class="inp" id="patBusca" placeholder="Buscar por nº, modelo, cliente ou código…" value="'+esc(patFiltro.busca)+'" oninput="patFiltro.busca=this.value;renderPatLista()"></div>'+
+        '<div class="field" style="flex:1"><select class="inp" id="patSit" onchange="patFiltro.sit=this.value;renderPatLista()"><option value="">Todas as situações</option>'+Object.keys(PAT_SIT).map(k=>'<option value="'+k+'"'+(patFiltro.sit===k?' selected':'')+'>'+PAT_SIT[k][0]+'</option>').join('')+'</select></div>'+
+        '<div class="field" style="flex:1"><select class="inp" id="patAdes" onchange="patFiltro.ades=this.value;renderPatLista()"><option value="">Toda adesivação</option><option'+(patFiltro.ades==='Yeez'?' selected':'')+'>Yeez</option><option'+(patFiltro.ades==='Luna'?' selected':'')+'>Luna</option><option value="_nd"'+(patFiltro.ades==='_nd'?' selected':'')+'>Não definida</option></select></div>'+
+      '</div>'+
+      '<div id="patLista"></div>'+
+    '</div>';
+  renderPatLista();
+}
+function patLocalTxt(p){
+  if (!p.ponto_atual_id) return '<span style="color:var(--text-light)">— estoque —</span>';
+  const f = freezersCache.find(x => x.id === p.ponto_atual_id);
+  if (!f) return '—';
+  return esc((f.codigo_cliente ? f.codigo_cliente+' · ' : '')+(f.nome_fantasia || f.ponto_venda))+' <span style="color:var(--text-light)">'+esc(f.cidade||'')+'</span>';
+}
+function renderPatLista(){
+  const t = (patFiltro.busca||'').toLowerCase().trim();
+  const lista = patrimoniosCache.filter(p => {
+    if (patFiltro.sit && p.situacao !== patFiltro.sit) return false;
+    if (patFiltro.ades === '_nd' ? p.adesivacao : (patFiltro.ades && p.adesivacao !== patFiltro.ades)) return false;
+    if (!t) return true;
+    const f = freezersCache.find(x => x.id === p.ponto_atual_id) || {};
+    return ((p.numero_patrimonio||'')+' '+(p.modelo||'')+' '+(f.codigo_cliente||'')+' '+(f.ponto_venda||'')+' '+(f.nome_fantasia||'')+' '+(f.cidade||'')).toLowerCase().includes(t);
+  });
+  $('patLista').innerHTML = lista.length ?
+    '<div class="table-wrap"><table><thead><tr><th>Patrimônio</th><th>Modelo</th><th>Adesivação</th><th>Situação</th><th>Local atual</th><th></th></tr></thead><tbody>'+
+    lista.map(p =>
+      '<tr><td><b>'+(p.numero_patrimonio ? esc(p.numero_patrimonio) : '<i style="color:#B8791A">sem nº</i>')+'</b></td><td>'+esc(p.modelo||'—')+'</td><td>'+esc(p.adesivacao||'—')+'</td><td>'+patBadge(p.situacao)+'</td><td>'+patLocalTxt(p)+'</td>'+
+      '<td style="white-space:nowrap"><button class="btn-outline btn btn-sm" onclick="abrirModalPat(\''+p.id+'\')">Editar</button> '+
+        (p.situacao!=='baixado' ? '<button class="btn btn-sm" onclick="abrirMovPat(\''+p.id+'\')">Movimentar</button> ' : '')+
+        '<button class="btn-outline btn btn-sm" onclick="patHistorico(\''+p.id+'\')">Histórico</button></td></tr>'+
+      '<tr id="patH_'+p.id+'" style="display:none"><td colspan="6" style="background:#FAFAFA"></td></tr>'
+    ).join('')+'</tbody></table></div>' : '<div class="empty">Nenhum freezer encontrado.</div>';
+}
+async function patHistorico(id){
+  const tr = $('patH_'+id); if (!tr) return;
+  if (tr.style.display !== 'none'){ tr.style.display = 'none'; return; }
+  tr.style.display = ''; const td = tr.firstElementChild; td.innerHTML = 'Carregando…';
+  const { data, error } = await sb.from('freezer_patrimonio_historico').select('*').eq('patrimonio_id', id).order('data_inicio', { ascending:false });
+  if (error){ td.innerHTML = 'Erro: '+esc(error.message); return; }
+  const dt = d => d ? new Date(d).toLocaleDateString('pt-BR') : 'hoje';
+  td.innerHTML = (data||[]).map(h => {
+    const f = freezersCache.find(x => x.id === h.ponto_id);
+    const onde = h.ponto_id ? (f ? esc((f.codigo_cliente?f.codigo_cliente+' · ':'')+(f.nome_fantasia||f.ponto_venda)+' ('+(f.cidade||'—')+')') : 'cliente removido') : '📦 Estoque';
+    return '<div style="padding:3px 0;font-size:.8rem"><b>'+dt(h.data_inicio)+' → '+(h.data_fim?dt(h.data_fim):'atual')+'</b> — '+onde+(h.motivo?' <span style="color:var(--text-light)">· '+esc(h.motivo)+'</span>':'')+(h.usuario_nome?' <span style="color:var(--text-light)">· '+esc(h.usuario_nome)+'</span>':'')+'</div>';
+  }).join('') || 'Sem histórico.';
+}
+function abrirModalPat(id){
+  showMsg('mpMsg','');
+  const p = id ? patrimoniosCache.find(x => x.id === id) : null;
+  $('mpTitulo').textContent = p ? 'Editar freezer' : 'Novo freezer (entra no estoque)';
+  $('mpId').value = p ? p.id : '';
+  $('mpNumero').value = p ? (p.numero_patrimonio||'') : '';
+  $('mpModelo').value = p ? (p.modelo||'') : '';
+  $('mpAdesivacao').value = p ? (p.adesivacao||'') : '';
+  $('mpSituacao').value = p && (p.situacao==='manutencao'||p.situacao==='baixado') ? p.situacao : 'alocado';
+  $('mpSitWrap').style.display = p ? '' : 'none';
+  $('mpObs').value = p ? (p.observacoes||'') : '';
+  $('modalPat').classList.add('show');
+}
+async function salvarPatrimonio(){
+  const id = $('mpId').value || null;
+  const { error } = await sb.rpc('patrimonio_salvar', { p_id:id, p_numero:$('mpNumero').value, p_modelo:$('mpModelo').value, p_adesivacao:$('mpAdesivacao').value||null, p_situacao:id?$('mpSituacao').value:null, p_obs:$('mpObs').value });
+  if (error){ showMsg('mpMsg', error.message.includes('patrimonio_num_uq') ? 'Já existe um freezer com esse nº de patrimônio.' : 'Erro: '+error.message, 'err'); return; }
+  fecharModal('modalPat');
+  await renderPatrimonio();
+}
+function abrirMovPat(id, destinoPonto){
+  showMsg('mmMsg','');
+  const p = patrimoniosCache.find(x => x.id === id); if (!p) return;
+  $('mmId').value = id;
+  $('mmTitulo').textContent = 'Movimentar '+(p.numero_patrimonio ? '#'+p.numero_patrimonio : 'freezer sem nº');
+  $('mmAtual').innerHTML = 'Local atual: '+patLocalTxt(p);
+  const pontos = freezersCache.slice().sort((a,b) => (a.nome_fantasia||a.ponto_venda).localeCompare(b.nome_fantasia||b.ponto_venda,'pt-BR'));
+  $('mmDestino').innerHTML = '<option value="">📦 Estoque (sem cliente)</option>'+pontos.map(f =>
+    '<option value="'+f.id+'"'+(f.id===destinoPonto?' selected':'')+(f.id===p.ponto_atual_id?' disabled':'')+'>'+esc((f.codigo_cliente?f.codigo_cliente+' · ':'')+(f.nome_fantasia||f.ponto_venda)+' — '+(f.endereco||f.cidade||'sem endereço'))+'</option>').join('');
+  $('mmData').value = new Date().toLocaleDateString('en-CA');
+  $('mmMotivo').value = '';
+  $('modalPatMov').classList.add('show');
+}
+async function confirmarMovPatrimonio(){
+  const hoje = new Date().toLocaleDateString('en-CA');
+  const d = $('mmData').value || hoje;
+  const dataIso = d === hoje ? new Date().toISOString() : d+'T12:00:00-03:00';
+  const { error } = await sb.rpc('patrimonio_alocar', { p_patrimonio:$('mmId').value, p_ponto:$('mmDestino').value||null, p_data:dataIso, p_motivo:$('mmMotivo').value.trim()||null });
+  if (error){ showMsg('mmMsg','Erro: '+error.message,'err'); return; }
+  fecharModal('modalPatMov');
+  if (currentTab === 'patrimonio') await renderPatrimonio(); else await renderFreezers();
+}
+// "+ Freezer" no cartão do cliente: escolhe um freezer do estoque e já aloca ao ponto.
+async function patAlocarNoPonto(pontoId){
+  const livres = patrimoniosCache.filter(p => p.situacao === 'estoque');
+  if (!livres.length){ alert('Não há freezer em estoque. Cadastre um novo na aba Patrimônio ou mova de outro cliente.'); return; }
+  abrirMovPat(livres[0].id, pontoId);
+  // permite trocar qual freezer do estoque
+  $('mmAtual').innerHTML = 'Freezer: <select class="inp" id="mmTrocar" style="display:inline-block;width:auto" onchange="$(\'mmId\').value=this.value">'+
+    livres.map(p => '<option value="'+p.id+'">'+(p.numero_patrimonio ? '#'+esc(p.numero_patrimonio) : 'sem nº')+(p.modelo?' · '+esc(p.modelo):'')+(p.adesivacao?' · '+esc(p.adesivacao):'')+'</option>').join('')+'</select>';
 }
 
 let produtosSimplesCache = [];
@@ -822,7 +1013,7 @@ async function popularSelectRepositores(selecionadoId){
   $('mfRepositor').innerHTML = '<option value="">— sem repositor definido —</option>' + opts;
 }
 
-async function abrirModalFreezer(id){
+async function abrirModalFreezer(id, baseId){
   $('mfMsg').className = 'msg';
 
   // Consultor (repositor sem acesso de backoffice) só pode cadastrar/editar
@@ -843,7 +1034,7 @@ async function abrirModalFreezer(id){
   await popularSelectTabelasPreco(id ? (freezersCache.find(x=>x.id===id)||{}).tabela_preco_id : null);
   if (id){
     const f = freezersCache.find(x => x.id === id);
-    $('mfTitulo').textContent = 'Editar Freezer';
+    $('mfTitulo').textContent = 'Editar cliente / endereço';
     $('mfId').value = f.id;
     $('mfNomeFantasia').value = f.nome_fantasia || '';
     $('mfRazaoSocial').value = f.razao_social || '';
@@ -859,10 +1050,20 @@ async function abrirModalFreezer(id){
     $('mfRepositor').value = f.repositor_id || '';
     $('mfDescontoPadrao').value = Number(f.desconto_padrao_pct||0) ? f.desconto_padrao_pct : '';
   } else {
-    $('mfTitulo').textContent = 'Novo Freezer';
+    $('mfTitulo').textContent = baseId ? 'Novo endereço do cliente' : 'Novo cliente';
     ['mfId','mfNomeFantasia','mfRazaoSocial','mfPontoVenda','mfNumeroLoja','mfCodigoCliente','mfNumeroPatrimonio','mfRede','mfEndereco','mfCidade','mfObs','mfDescontoPadrao'].forEach(id2 => $(id2).value = '');
     $('mfStatus').value = 'ativo';
     $('mfRepositor').value = '';
+    if (baseId){
+      const b = freezersCache.find(x => x.id === baseId) || {};
+      $('mfNomeFantasia').value = b.nome_fantasia || '';
+      $('mfRazaoSocial').value = b.razao_social || '';
+      $('mfCodigoCliente').value = b.codigo_cliente || '';
+      $('mfRede').value = b.rede || '';
+      $('mfRepositor').value = b.repositor_id || '';
+      $('mfTabelaPreco').value = b.tabela_preco_id || '';
+      $('mfDescontoPadrao').value = Number(b.desconto_padrao_pct||0) ? b.desconto_padrao_pct : '';
+    }
   }
   $('modalFreezer').classList.add('show');
 }
