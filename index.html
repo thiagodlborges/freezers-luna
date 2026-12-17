@@ -169,7 +169,7 @@
   <div class="tab" id="tabFrequencia" data-tab="frequencia" onclick="mudarTab('frequencia')">⏱️ Frequência de Visitas</div>
   <div class="tab" id="tabLojaFab" data-tab="lojafab" onclick="mudarTab('lojafab')">🏪 Loja de Fábrica</div>
   </div>
-  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.16-8</div>
+  <div style="margin-top:auto;padding:10px 14px 0;font-size:.66rem;color:var(--text-light)" title="Se uma aba nova não aparece, recarregue a página (Ctrl+F5) e confira esta versão">Versão 2026.12.17-1</div>
 </nav>
 
 <main><div id="subNav"></div><div id="mainContent"><div class="loading">Carregando…</div></div></main>
@@ -439,6 +439,8 @@ let meuPerfil = null;
 let souMaster = false;
 let souDemandasApenas = false; // papel "somente Demandas": entra no módulo, mas só usa a aba Demandas
 let souBackoffice = false;
+let souCadastro = false;   // cadastro de clientes/patrimônio (backoffice ou perfil de cadastro, ex.: João Bianchi)
+let souPrecos = false;     // preços e tabelas: só quem tem o acesso de backoffice marcado (Thiago, Umberto, Marchezim)
 let souRepositor = false;
 let currentTab = 'freezers';
 let freezersCache = [];
@@ -491,16 +493,22 @@ async function verificarAcessoEIniciar(){
   souMaster = perfil.tipo === 'master';
   souBackoffice = souMaster || perfil.freezers_backoffice === true;
   souRepositor = perfil.freezers_repositor === true;
+  souCadastro = souBackoffice || perfil.freezers_cadastro === true;
+  souPrecos = perfil.freezers_backoffice === true;
   souDemandasApenas = perfil.freezers_demandas === true && !souBackoffice && !souRepositor;
   if (souDemandasApenas){
     document.querySelectorAll('.tab').forEach(t => { if (t.dataset.tab !== 'demandas' && t.dataset.tab !== 'pedidos') t.style.display = 'none'; });
   }
 
+  if (!souPrecos) $('tabPrecificacaoFreezers').style.display = 'none';
+  // Perfil só de cadastro (ex.: João Bianchi): enxerga apenas Clientes e Patrimônio
+  if (souCadastro && !souBackoffice && !souRepositor && !souDemandasApenas){
+    document.querySelectorAll('#legacyTabs .tab').forEach(t => { if (t.dataset.tab !== 'freezers' && t.dataset.tab !== 'patrimonio') t.style.display = 'none'; });
+  }
   if (!souBackoffice) {
     // Repositor puro: sem tela de cadastro de freezer, só a própria operação.
-    $('tabFreezers').textContent = '🧊 Meus Freezers';
-    $('tabPrecificacaoFreezers').style.display = 'none';
-    $('tabPatrimonio').style.display = 'none';
+    if (!souCadastro) $('tabFreezers').textContent = '🧊 Meus Freezers';
+    if (!souCadastro) $('tabPatrimonio').style.display = 'none';
     if (!souDemandasApenas) $('tabDemandas').style.display = 'none';
     if (!souRepositor) {
       $('tabPainel').style.display = 'none';
@@ -525,7 +533,8 @@ function toggleSidebar(force){
 }
 
 const HUBS = [
-  { id:'clientes',  icone:'🧊', nome:'Clientes',          subs:[['freezers','Clientes e freezers'],['patrimonio','Patrimônio'],['precificacao','Preços']] },
+  { id:'clientes',  icone:'🧊', nome:'Clientes',          subs:[['freezers','Clientes e freezers'],['patrimonio','Patrimônio']] },
+  { id:'precos',    icone:'💲', nome:'Preços',            subs:[['precificacao','Tabelas de preço']] },
   { id:'visitas',   icone:'📝', nome:'Visitas',           subs:[['visita','Nova visita'],['historico','Histórico'],['rotas','Rotas'],['frequencia','Frequência']] },
   { id:'pedidos',   icone:'📦', nome:'Pedidos',           subs:[['pedidos','Pedidos'],['amostras','Amostras'],['vendasdia','Vendas do dia']] },
   { id:'producao',  icone:'🏭', nome:'Produção e reposição', subs:[['demandas','Produção'],['rentabilidade','Reposição']] },
@@ -583,10 +592,10 @@ async function renderFreezers(){
   $('mainContent').innerHTML = '<div class="loading">Carregando…</div>';
   await Promise.all([carregarFreezers(), carregarPatrimonios()]);
 
-  const podeCadastrar = souBackoffice || souRepositor;
+  const podeCadastrar = souCadastro || souRepositor;
   const botaoNovo = podeCadastrar ? '<button class="btn" onclick="abrirModalFreezer()">+ Novo cliente</button>' : '';
 
-  $('mainContent').innerHTML = '<div class="card"><h2>'+(souBackoffice?'Freezers':'Minha Carteira')+'</h2>'+botaoNovo+
+  $('mainContent').innerHTML = '<div class="card"><h2>'+(souCadastro?'Freezers':'Minha Carteira')+'</h2>'+botaoNovo+
     '<div class="field" style="margin-top:14px"><input class="inp" type="text" id="freezerBusca" placeholder="Buscar por cliente, código, patrimônio, rede ou cidade…" oninput="renderFreezersLista()"></div>'+
     '<div id="freezersListaWrap" style="margin-top:10px"></div></div>';
 
@@ -630,7 +639,7 @@ const PAT_SIT = { estoque:['Em estoque','#EEE9F4','#5B3F86'], alocado:['Alocado'
 function patBadge(sit){ const x = PAT_SIT[sit] || [sit,'#EEE','#777']; return '<span class="badge" style="background:'+x[1]+';color:'+x[2]+'">'+x[0]+'</span>'; }
 
 function renderFreezersLista(){
-  const podeCadastrar = souBackoffice || souRepositor;
+  const podeCadastrar = souCadastro || souRepositor;
   const termo = ($('freezerBusca').value || '').toLowerCase().trim();
   const patPorPonto = {};
   patrimoniosCache.forEach(p => { if (p.ponto_atual_id) (patPorPonto[p.ponto_atual_id] = patPorPonto[p.ponto_atual_id] || []).push(p); });
@@ -663,7 +672,7 @@ function renderFreezersLista(){
         '<div class="facoes">'+
           '<button class="btn btn-sm" onclick="irParaVisita(\''+f.id+'\')">📝 Nova visita</button>'+
           (podeCadastrar ? '<button class="btn-outline btn btn-sm" onclick="abrirModalFreezer(\''+f.id+'\')">Editar</button>' : '')+
-          (souBackoffice ? '<button class="btn-outline btn btn-sm" onclick="patAlocarNoPonto(\''+f.id+'\')">+ Freezer</button>' : '')+
+          (souCadastro ? '<button class="btn-outline btn btn-sm" onclick="patAlocarNoPonto(\''+f.id+'\')">+ Freezer</button>' : '')+
         '</div>'+
       '</div>';
     }).join('');
@@ -674,7 +683,7 @@ function renderFreezersLista(){
         (podeCadastrar ? '<button class="btn-outline btn btn-sm" onclick="abrirModalFreezer(null,\''+f0.id+'\')">+ Endereço</button>' : '')+
       '</div>'+pontos+
     '</div>';
-  }).join('') : '<div class="empty">'+(termo ? 'Nenhum cliente encontrado pra "'+esc(termo)+'".' : (souBackoffice ? 'Nenhum cliente cadastrado ainda.' : 'Você ainda não tem clientes na carteira.'))+'</div>';
+  }).join('') : '<div class="empty">'+(termo ? 'Nenhum cliente encontrado pra "'+esc(termo)+'".' : (souCadastro ? 'Nenhum cliente cadastrado ainda.' : 'Você ainda não tem clientes na carteira.'))+'</div>';
 
   $('freezersListaWrap').innerHTML = html;
 }
@@ -1062,7 +1071,7 @@ async function abrirModalFreezer(id, baseId){
   // dropdown de repositores (que é uma lista de terceiros que ele não
   // precisa, e não teria como escolher mesmo: a política do banco só aceita
   // repositor_id = ele mesmo).
-  if (souBackoffice) {
+  if (souCadastro) {
     $('mfRepositor').style.display = '';
     $('mfRepositorFixo').style.display = 'none';
     await popularSelectRepositores(id ? (freezersCache.find(x=>x.id===id)||{}).repositor_id : null);
@@ -1072,7 +1081,9 @@ async function abrirModalFreezer(id, baseId){
     $('mfRepositorFixo').textContent = 'Este freezer fica na sua carteira (' + (meuPerfil.nome || 'você') + ').';
   }
 
-  await popularSelectTabelasPreco(id ? (freezersCache.find(x=>x.id===id)||{}).tabela_preco_id : null);
+  // Tabela de preço e desconto padrão só aparecem para quem tem acesso a Preços
+  [$('mfTabelaPreco'), $('mfDescontoPadrao')].forEach(el => { const f = el && el.closest('.field'); if (f) f.style.display = souPrecos ? '' : 'none'; });
+  if (souPrecos) await popularSelectTabelasPreco(id ? (freezersCache.find(x=>x.id===id)||{}).tabela_preco_id : null);
   if (id){
     const f = freezersCache.find(x => x.id === id);
     $('mfTitulo').textContent = 'Editar cliente / endereço';
@@ -1114,8 +1125,8 @@ async function salvarFreezer(){
   // Consultor sempre grava no próprio nome — trava aqui também no front,
   // além da política do banco, pra dar uma mensagem clara em vez de um erro
   // de permissão genérico se algo tentar mudar isso.
-  const repositorId = souBackoffice ? ($('mfRepositor').value || null) : meuPerfil.id;
-  const repositorNome = souBackoffice
+  const repositorId = souCadastro ? ($('mfRepositor').value || null) : meuPerfil.id;
+  const repositorNome = souCadastro
     ? (repositorId ? $('mfRepositor').selectedOptions[0].textContent : null)
     : meuPerfil.nome;
   const codigoCliente = $('mfCodigoCliente').value.trim() || null;
@@ -1137,8 +1148,9 @@ async function salvarFreezer(){
     tabela_preco_id: $('mfTabelaPreco').value || null,
     desconto_padrao_pct: Number($('mfDescontoPadrao').value) || 0,
   };
+  if (!souPrecos){ delete payload.tabela_preco_id; delete payload.desconto_padrao_pct; } // quem não vê preços não altera nem apaga
   if (!payload.ponto_venda){ showMsg('mfMsg','Preencha o ponto de venda.','err'); return; }
-  if (payload.desconto_padrao_pct < 0 || payload.desconto_padrao_pct > 100){ showMsg('mfMsg','Desconto padrão precisa estar entre 0 e 100%.','err'); return; }
+  if (souPrecos && (payload.desconto_padrao_pct < 0 || payload.desconto_padrao_pct > 100)){ showMsg('mfMsg','Desconto padrão precisa estar entre 0 e 100%.','err'); return; }
 
   let error;
   if (id){
